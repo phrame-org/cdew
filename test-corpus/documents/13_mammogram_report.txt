@@ -1,0 +1,27 @@
+Cedar Hollow Imaging
+302 Elm Street, Springfield  |  Tel (555) 010-2290
+
+BILATERAL DIAGNOSTIC MAMMOGRAM WITH TOMOSYNTHESIS
+=================================================
+
+Patient: Diane Okafor
+DOB: 1971-09-02
+Sex: Female
+MRN: SYN-100458
+Exam date: 2026-05-20
+Radiologist: Michael Chen, MD
+
+HISTORY
+
+Left breast cancer 2023, status post lumpectomy and radiation.
+
+FINDINGS
+
+Breast density: heterogeneously dense (BI-RADS density C). Postsurgical architectural distortion in the left upper outer quadrant is stable compared with 2025-05-14. No suspicious mass, calcifications or new distortion in either breast.
+
+IMPRESSION
+
+BI-RADS 2: Benign. Recommend routine annual mammography.
+
+----------------------------------------
+SYNTHETIC TEST DOCUMENT - fictional patient, not real health data
