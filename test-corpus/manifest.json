@@ -1,0 +1,861 @@
+[
+  {
+    "file": "documents/01_lab_cbc_cmp.pdf",
+    "format": "pdf",
+    "bytes": 4060,
+    "patient": {
+      "key": "P1",
+      "name": "Marta Kovacs",
+      "mrn": "SYN-100231",
+      "diagnosis": "multiple myeloma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Hemoglobin 9.8 g/dL (L)",
+      "Creatinine 1.6 mg/dL (H)",
+      "Calcium 10.9 mg/dL (H)",
+      "Albumin 3.2 g/dL (L)",
+      "Beta-2 microglobulin 4.2 mg/L (H)",
+      "all dated 2026-10-02"
+    ],
+    "tests": "Text-layer PDF -> pdf_text geometry; tabular labs with flags and ranges."
+  },
+  {
+    "file": "documents/02_lab_spep_flc_scan.png",
+    "format": "png",
+    "bytes": 1290697,
+    "patient": {
+      "key": "P1",
+      "name": "Marta Kovacs",
+      "mrn": "SYN-100231",
+      "diagnosis": "multiple myeloma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "M-spike 2.8 g/dL",
+      "IgG kappa monoclonal band",
+      "Kappa FLC 312.0 mg/L",
+      "Lambda FLC 9.8 mg/L",
+      "K/L ratio 31.84",
+      "IgG 3450 mg/dL",
+      "dated 2026-10-02"
+    ],
+    "tests": "PNG scan (no text layer) -> Tesseract OCR; myeloma protein studies."
+  },
+  {
+    "file": "documents/03_lab_tumor_marker_trend.xlsx",
+    "format": "xlsx",
+    "bytes": 5796,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "CA 15-3 at 4 dates: 38, 44, 52, 61 U/mL",
+      "CEA at 4 dates: 3.1, 3.4, 4.2, 5.0 ng/mL",
+      "WBC 3.2, ANC 1.4, Hgb 11.6, Plt 168 on 2026-10-16"
+    ],
+    "tests": "XLSX parse; a dated series (one fact per date, not one per test)."
+  },
+  {
+    "file": "documents/04_fish_myeloma_panel.pdf",
+    "format": "pdf",
+    "bytes": 3626,
+    "patient": {
+      "key": "P1",
+      "name": "Marta Kovacs",
+      "mrn": "SYN-100231",
+      "diagnosis": "multiple myeloma"
+    },
+    "expected_types": [
+      "fish"
+    ],
+    "key_facts": [
+      "t(4;14) detected 38%",
+      "1q21 gain detected 52%",
+      "monosomy 13 detected 61%",
+      "del(17p) not detected",
+      "t(11;14) not detected",
+      "t(14;16) not detected",
+      "collected 2026-09-18"
+    ],
+    "tests": "Text-layer PDF; positive and negative findings both matter."
+  },
+  {
+    "file": "documents/05_karyotype_cll.docx",
+    "format": "docx",
+    "bytes": 37908,
+    "patient": {
+      "key": "P3",
+      "name": "Robert Lindqvist",
+      "mrn": "SYN-100772",
+      "diagnosis": "CLL"
+    },
+    "expected_types": [
+      "cytogenetics"
+    ],
+    "key_facts": [
+      "karyotype 45,XY,del(11)(q22q23),-17[6]/46,XY[14]",
+      "6/20 abnormal metaphases",
+      "not complex karyotype",
+      "collected 2026-07-11"
+    ],
+    "tests": "DOCX parse; ISCN notation must survive verbatim."
+  },
+  {
+    "file": "documents/06_ngs_breast_panel.pdf",
+    "format": "pdf",
+    "bytes": 3855,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "ngs"
+    ],
+    "key_facts": [
+      "PIK3CA c.3140A>G p.H1047R VAF 31.2%",
+      "ESR1 c.1610A>C p.Y537S VAF 4.8%",
+      "TP53 c.818G>A p.R273H VAF 22.0%",
+      "ARID1A VUS",
+      "TMB 4.1 mut/Mb",
+      "MSS",
+      "ERBB2 not amplified"
+    ],
+    "tests": "genomic_variant extraction from a text-layer PDF (HGVS, VAF, tier)."
+  },
+  {
+    "file": "documents/07_ngs_cll_ighv_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 192749,
+    "patient": {
+      "key": "P3",
+      "name": "Robert Lindqvist",
+      "mrn": "SYN-100772",
+      "diagnosis": "CLL"
+    },
+    "expected_types": [
+      "ngs"
+    ],
+    "key_facts": [
+      "IGHV unmutated, 98.9% identity, IGHV1-69",
+      "TP53 p.R248Q VAF 18.0%",
+      "NOTCH1 p.P2514Rfs*4 VAF 12.0%",
+      "SF3B1 p.K700E VAF 9.0%",
+      "collected 2026-07-11"
+    ],
+    "tests": "Two-page scanned PDF (image only) -> Tesseract across pages; genomic variants."
+  },
+  {
+    "file": "documents/08_gep_recurrence_score.pdf",
+    "format": "pdf",
+    "bytes": 2928,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "gep"
+    ],
+    "key_facts": [
+      "Recurrence Score 14",
+      "distant recurrence risk 4%",
+      "ER 9.8 positive",
+      "PR 7.1 positive",
+      "HER2 8.9 negative",
+      "dated 2023-05-04 (historical)"
+    ],
+    "tests": "Gene expression profiling; an older (2023) report - dates must not be shifted to today."
+  },
+  {
+    "file": "documents/09_mrd_ngs_photo.jpg",
+    "format": "photo",
+    "bytes": 78667,
+    "patient": {
+      "key": "P1",
+      "name": "Marta Kovacs",
+      "mrn": "SYN-100231",
+      "diagnosis": "multiple myeloma"
+    },
+    "expected_types": [
+      "mrd"
+    ],
+    "key_facts": [
+      "MRD negative",
+      "sensitivity 1e-6",
+      "0 / 1,104,321 cells",
+      "collected 2026-11-15"
+    ],
+    "tests": "Phone-photo JPG (rotated, tinted, low contrast) -> OCR robustness."
+  },
+  {
+    "file": "documents/10_flow_cytometry_cll.pdf",
+    "format": "pdf",
+    "bytes": 3394,
+    "patient": {
+      "key": "P3",
+      "name": "Robert Lindqvist",
+      "mrn": "SYN-100772",
+      "diagnosis": "CLL"
+    },
+    "expected_types": [
+      "cytometry"
+    ],
+    "key_facts": [
+      "clonal B cells 78% / 18.2 x10^9/L",
+      "CD5+ CD19+ CD23+ CD200+",
+      "kappa restricted",
+      "CD38 34%",
+      "ZAP-70 28%",
+      "collected 2026-07-11"
+    ],
+    "tests": "Flow cytometry; marker table with qualitative results."
+  },
+  {
+    "file": "documents/11_bone_marrow_biopsy_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 204676,
+    "patient": {
+      "key": "P1",
+      "name": "Marta Kovacs",
+      "mrn": "SYN-100231",
+      "diagnosis": "multiple myeloma"
+    },
+    "expected_types": [
+      "bone_marrow"
+    ],
+    "key_facts": [
+      "plasma cells 45% (core, CD138)",
+      "plasma cells 32% (aspirate)",
+      "cellularity 70%",
+      "kappa restricted",
+      "Congo red negative",
+      "collected 2026-09-18"
+    ],
+    "tests": "Two-page scanned PDF; IHC inside a bone-marrow report (should still be bone_marrow)."
+  },
+  {
+    "file": "documents/12_pet_ct_follicular.pdf",
+    "format": "pdf",
+    "bytes": 3317,
+    "patient": {
+      "key": "P4",
+      "name": "Samuel Ortega",
+      "mrn": "SYN-100915",
+      "diagnosis": "follicular lymphoma"
+    },
+    "expected_types": [
+      "imaging"
+    ],
+    "key_facts": [
+      "left external iliac node 4.2 x 3.1 cm SUVmax 9.8",
+      "retroperitoneal 5.6 x 3.9 cm SUVmax 8.4",
+      "spleen 14.1 cm",
+      "Lugano stage III",
+      "exam 2026-08-05"
+    ],
+    "tests": "Imaging measurements (size + SUV) on a text-layer PDF."
+  },
+  {
+    "file": "documents/13_mammogram_report.txt",
+    "format": "txt",
+    "bytes": 791,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "imaging"
+    ],
+    "key_facts": [
+      "BI-RADS 2",
+      "density C",
+      "exam 2026-05-20"
+    ],
+    "tests": "Plain-text upload (no geometry at all -> plain document view)."
+  },
+  {
+    "file": "documents/14_whole_body_ct_myeloma.md",
+    "format": "md",
+    "bytes": 961,
+    "patient": {
+      "key": "P1",
+      "name": "Marta Kovacs",
+      "mrn": "SYN-100231",
+      "diagnosis": "multiple myeloma"
+    },
+    "expected_types": [
+      "imaging"
+    ],
+    "key_facts": [
+      "multiple lytic lesions",
+      "T11 compression fracture 30%",
+      "rib pathologic fracture",
+      "exam 2026-09-20"
+    ],
+    "tests": "Markdown upload; findings table."
+  },
+  {
+    "file": "documents/15_progress_note_mcl.docx",
+    "format": "docx",
+    "bytes": 38377,
+    "patient": {
+      "key": "P5",
+      "name": "Henry Baptiste",
+      "mrn": "SYN-101104",
+      "diagnosis": "mantle cell lymphoma"
+    },
+    "expected_types": [
+      "office_visit"
+    ],
+    "key_facts": [
+      "mantle cell lymphoma stage IV (C83.10)",
+      "hypertension (I10)",
+      "Ki-67 40%",
+      "bendamustine 90 mg/m2",
+      "rituximab 375 mg/m2",
+      "acyclovir 400 mg BID",
+      "amlodipine 5 mg daily",
+      "ECOG 1",
+      "weight 82.4 kg",
+      "visit 2026-10-21"
+    ],
+    "tests": "DOCX note; conditions + drugs + observations from one document."
+  },
+  {
+    "file": "documents/16_office_visit_breast_with_labs.pdf",
+    "format": "pdf",
+    "bytes": 3789,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "office_visit",
+      "lab_results"
+    ],
+    "key_facts": [
+      "progression on letrozole + palbociclib",
+      "start fulvestrant 500 mg + capivasertib 400 mg",
+      "ALT 48, AST 52, ALP 168 (H)",
+      "WBC 3.2, ANC 1.4",
+      "visit/labs 2026-10-16"
+    ],
+    "tests": "Multi-label (office_visit + lab_results); routes to more than one extractor."
+  },
+  {
+    "file": "documents/17_ihc_breast_biomarkers.pdf",
+    "format": "pdf",
+    "bytes": 3327,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "immunohistochemistry"
+    ],
+    "key_facts": [
+      "ER 95% strong Allred 8 positive",
+      "PR 40% Allred 6 positive",
+      "HER2 1+ (HER2-low)",
+      "Ki-67 22%",
+      "IDC grade 2",
+      "collected 2023-03-28"
+    ],
+    "tests": "IHC (CDEW-only type -> promop OTHER)."
+  },
+  {
+    "file": "documents/18_consent_chemoimmunotherapy.pdf",
+    "format": "pdf",
+    "bytes": 3017,
+    "patient": {
+      "key": "P4",
+      "name": "Samuel Ortega",
+      "mrn": "SYN-100915",
+      "diagnosis": "follicular lymphoma"
+    },
+    "expected_types": [
+      "consent"
+    ],
+    "key_facts": [
+      "consent for bendamustine + obinutuzumab",
+      "signed 2026-08-19"
+    ],
+    "tests": "Consent form; should classify but yield few or no extractable facts."
+  },
+  {
+    "file": "documents/19_health_care_proxy_scan.png",
+    "format": "png",
+    "bytes": 1237762,
+    "patient": {
+      "key": "P5",
+      "name": "Henry Baptiste",
+      "mrn": "SYN-101104",
+      "diagnosis": "mantle cell lymphoma"
+    },
+    "expected_types": [
+      "advance_directive"
+    ],
+    "key_facts": [
+      "agent Claire Baptiste",
+      "alternate Marc Baptiste",
+      "no CPR / ventilation if terminal",
+      "signed 2026-06-02"
+    ],
+    "tests": "Scanned PNG advance directive."
+  },
+  {
+    "file": "documents/20_medical_records_bundle.pdf",
+    "format": "pdf",
+    "bytes": 7030,
+    "patient": {
+      "key": "P4",
+      "name": "Samuel Ortega",
+      "mrn": "SYN-100915",
+      "diagnosis": "follicular lymphoma"
+    },
+    "expected_types": [
+      "full_medical_records"
+    ],
+    "key_facts": [
+      "follicular lymphoma grade 1-2 (2025-12-03)",
+      "CD20+ CD10+ BCL2+ BCL6+, Ki-67 15%",
+      "FLIPI 3 (2026-01-08)",
+      "LDH 312 U/L and B2M 3.4 mg/L (2026-07-30)",
+      "lisinopril 10 mg, atorvastatin 20 mg",
+      "penicillin allergy"
+    ],
+    "tests": "Five-page bundle spanning many encounters and dates (pathology, labs, notes, meds)."
+  },
+  {
+    "file": "documents/21_insurance_prior_auth_letter.md",
+    "format": "md",
+    "bytes": 830,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [],
+    "key_facts": [
+      "(administrative letter - no clinical facts expected)"
+    ],
+    "tests": "Not a clinical document type -> should route to the human-classification queue."
+  },
+  {
+    "file": "documents/22_cbc_ldh_photo.jpg",
+    "format": "photo",
+    "bytes": 80882,
+    "patient": {
+      "key": "P5",
+      "name": "Henry Baptiste",
+      "mrn": "SYN-101104",
+      "diagnosis": "mantle cell lymphoma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "WBC 3.9 (L)",
+      "ALC 0.9 (L)",
+      "Hgb 11.8 (L)",
+      "Plt 131 (L)",
+      "LDH 198",
+      "dated 2026-10-21"
+    ],
+    "tests": "Phone-photo JPG of a lab sheet -> OCR + geometry on a skewed image."
+  },
+  {
+    "file": "documents/23_serum_hormones_thyroid.pdf",
+    "format": "pdf",
+    "bytes": 3889,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Estradiol < 5 pg/mL",
+      "TSH 4.9 (H)",
+      "Free T4 0.9",
+      "TPO antibodies 184 (H)",
+      "FSH 72.4",
+      "Vitamin D 22 (L)",
+      "all dated 2026-09-15"
+    ],
+    "tests": "Borderless, vendor-style results table; '< 5' censored value; therapies line."
+  },
+  {
+    "file": "documents/23_serum_hormones_thyroid_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 138974,
+    "patient": {
+      "key": "P2",
+      "name": "Diane Okafor",
+      "mrn": "SYN-100458",
+      "diagnosis": "breast cancer"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Estradiol < 5 pg/mL",
+      "TSH 4.9 (H)",
+      "Free T4 0.9",
+      "TPO antibodies 184 (H)",
+      "FSH 72.4",
+      "Vitamin D 22 (L)",
+      "all dated 2026-09-15"
+    ],
+    "tests": "Scanned twin of 23_serum_hormones_thyroid.pdf - same content and gold, so the metrics show the OCR cost."
+  },
+  {
+    "file": "documents/24_male_hormone_panel.pdf",
+    "format": "pdf",
+    "bytes": 3512,
+    "patient": {
+      "key": "P5",
+      "name": "Henry Baptiste",
+      "mrn": "SYN-101104",
+      "diagnosis": "mantle cell lymphoma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Testosterone total 248 ng/dL (L)",
+      "free testosterone 3.9 ng/dL (L)",
+      "LH 9.8 (H)",
+      "FSH 14.2 (H)",
+      "SHBG 61 (H)",
+      "PSA 1.8",
+      "all dated 2026-09-30"
+    ],
+    "tests": "Long hormone panel, borderless; '<=' and '<' ranges."
+  },
+  {
+    "file": "documents/24_male_hormone_panel_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 116467,
+    "patient": {
+      "key": "P5",
+      "name": "Henry Baptiste",
+      "mrn": "SYN-101104",
+      "diagnosis": "mantle cell lymphoma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Testosterone total 248 ng/dL (L)",
+      "free testosterone 3.9 ng/dL (L)",
+      "LH 9.8 (H)",
+      "FSH 14.2 (H)",
+      "SHBG 61 (H)",
+      "PSA 1.8",
+      "all dated 2026-09-30"
+    ],
+    "tests": "Scanned twin of 24_male_hormone_panel.pdf - same content and gold, so the metrics show the OCR cost."
+  },
+  {
+    "file": "documents/25_urine_hormones_cortisol_rhythm.pdf",
+    "format": "pdf",
+    "bytes": 5024,
+    "patient": {
+      "key": "P4",
+      "name": "Samuel Ortega",
+      "mrn": "SYN-100915",
+      "diagnosis": "follicular lymphoma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "free cortisol 18 / 64 / 21 / 4.1 ng/mg at 06:10, 07:00, 16:30, 22:15 on 2026-06-10",
+      "free cortisone x4 timepoints",
+      "melatonin 14.2",
+      "testosterone 21 ng/mg (L)"
+    ],
+    "tests": "Same test at four times on one day - one fact per timepoint, not one per test."
+  },
+  {
+    "file": "documents/25_urine_hormones_cortisol_rhythm_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 219943,
+    "patient": {
+      "key": "P4",
+      "name": "Samuel Ortega",
+      "mrn": "SYN-100915",
+      "diagnosis": "follicular lymphoma"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "free cortisol 18 / 64 / 21 / 4.1 ng/mg at 06:10, 07:00, 16:30, 22:15 on 2026-06-10",
+      "free cortisone x4 timepoints",
+      "melatonin 14.2",
+      "testosterone 21 ng/mg (L)"
+    ],
+    "tests": "Scanned twin of 25_urine_hormones_cortisol_rhythm.pdf - same content and gold, so the metrics show the OCR cost."
+  },
+  {
+    "file": "documents/26_metabolic_vitamin_panel.pdf",
+    "format": "pdf",
+    "bytes": 3948,
+    "patient": {
+      "key": "P3",
+      "name": "Robert Lindqvist",
+      "mrn": "SYN-100772",
+      "diagnosis": "CLL"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "HbA1c 6.1% (H)",
+      "fasting glucose 112 (H)",
+      "triglycerides 168 (H)",
+      "HDL 38 (L)",
+      "LDL 120 (H)",
+      "hs-CRP 3.4 (H)",
+      "all dated 2026-08-28"
+    ],
+    "tests": "Broad metabolic panel; '>' and '<' one-sided ranges; calculated values."
+  },
+  {
+    "file": "documents/26_metabolic_vitamin_panel_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 141172,
+    "patient": {
+      "key": "P3",
+      "name": "Robert Lindqvist",
+      "mrn": "SYN-100772",
+      "diagnosis": "CLL"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "HbA1c 6.1% (H)",
+      "fasting glucose 112 (H)",
+      "triglycerides 168 (H)",
+      "HDL 38 (L)",
+      "LDL 120 (H)",
+      "hs-CRP 3.4 (H)",
+      "all dated 2026-08-28"
+    ],
+    "tests": "Scanned twin of 26_metabolic_vitamin_panel.pdf - same content and gold, so the metrics show the OCR cost."
+  },
+  {
+    "file": "documents/27_vendor_dutch_complete.pdf",
+    "format": "pdf",
+    "bytes": 851459,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "b-Pregnanediol 100.0 ng/mg",
+      "Estradiol (E2) 4.00 ng/mg",
+      "16-OH-E1 2.80 ng/mg",
+      "DHEA-S 16.0 ng/mg",
+      "collected 2022-06-13 (4 timed samples)"
+    ],
+    "tests": "Vendor original (text layer); compare with its scan 27_vendor_dutch_complete_scan.pdf."
+  },
+  {
+    "file": "documents/28_vendor_zrt_blood_profile.pdf",
+    "format": "pdf",
+    "bytes": 317327,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Estradiol 71 pg/mL",
+      "Progesterone 12.0 ng/mL",
+      "Testosterone < 10 (L)",
+      "TSH < 0.2 (L)",
+      "Free T4 1.4",
+      "collected 2018-07-28"
+    ],
+    "tests": "Vendor original (text layer); compare with its scan 28_vendor_zrt_blood_profile_scan.pdf."
+  },
+  {
+    "file": "documents/29_vendor_zrt_serum_advanced.pdf",
+    "format": "pdf",
+    "bytes": 260542,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "TSH 5 (H)",
+      "TPOab 250 (H)",
+      "FSH 15 (H)",
+      "Ratio Pg/E2 42 (L)",
+      "Ferritin 25",
+      "collected 2019-08-12"
+    ],
+    "tests": "Vendor original (text layer); compare with its scan 29_vendor_zrt_serum_advanced_scan.pdf."
+  },
+  {
+    "file": "documents/30_vendor_spectracell_male_hormone.pdf",
+    "format": "pdf",
+    "bytes": 660750,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Testosterone, total 379 ng/dL",
+      "Estradiol 34 pg/mL",
+      "DHEA-S 402 µg/dL",
+      "IGF-1 82",
+      "PSA 0.5",
+      "collected 2016-08-18"
+    ],
+    "tests": "Vendor original (text layer); compare with its scan 30_vendor_spectracell_male_hormone_scan.pdf."
+  },
+  {
+    "file": "documents/27_vendor_dutch_complete_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 2428893,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)",
+      "source": "27_vendor_dutch_complete.pdf"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "b-Pregnanediol 100.0 ng/mg",
+      "Estradiol (E2) 4.00 ng/mg",
+      "16-OH-E1 2.80 ng/mg",
+      "DHEA-S 16.0 ng/mg",
+      "collected 2022-06-13 (4 timed samples)"
+    ],
+    "tests": "11-page scan of a chart-heavy vendor report -> OCR on dense tables and graphs."
+  },
+  {
+    "file": "documents/28_vendor_zrt_blood_profile_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 1109211,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)",
+      "source": "28_vendor_zrt_blood_profile.pdf"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Estradiol 71 pg/mL",
+      "Progesterone 12.0 ng/mL",
+      "Testosterone < 10 (L)",
+      "TSH < 0.2 (L)",
+      "Free T4 1.4",
+      "collected 2018-07-28"
+    ],
+    "tests": "5-page scan; results on page 1, age-range graphs after."
+  },
+  {
+    "file": "documents/29_vendor_zrt_serum_advanced_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 1344500,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)",
+      "source": "29_vendor_zrt_serum_advanced.pdf"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "TSH 5 (H)",
+      "TPOab 250 (H)",
+      "FSH 15 (H)",
+      "Ratio Pg/E2 42 (L)",
+      "Ferritin 25",
+      "collected 2019-08-12"
+    ],
+    "tests": "5-page scan; serum hormones, thyroid, ferritin."
+  },
+  {
+    "file": "documents/30_vendor_spectracell_male_hormone_scan.pdf",
+    "format": "scan-pdf",
+    "bytes": 765400,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)",
+      "source": "30_vendor_spectracell_male_hormone.pdf"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "Testosterone, total 379 ng/dL",
+      "Estradiol 34 pg/mL",
+      "DHEA-S 402 µg/dL",
+      "IGF-1 82",
+      "PSA 0.5",
+      "collected 2016-08-18"
+    ],
+    "tests": "4-page scan; results interleaved with bar graphs and a SAMPLE watermark."
+  },
+  {
+    "file": "documents/31_vendor_spectracell_male_hormone_photo.jpg",
+    "format": "photo",
+    "bytes": 271797,
+    "patient": {
+      "key": null,
+      "name": "vendor sample (placeholder patient)",
+      "source": "30_vendor_spectracell_male_hormone.pdf"
+    },
+    "expected_types": [
+      "lab_results"
+    ],
+    "key_facts": [
+      "same results as 30 (page 2 only)"
+    ],
+    "tests": "Phone photo of the results page: skew + watermark + bar graphs. Tesseract can't read this results table even from the clean original (values sit in coloured bar-graph rows), so expect extraction to rely on the model reading the image and geometry boxes to be missing."
+  }
+]
