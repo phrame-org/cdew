@@ -273,6 +273,16 @@ GEOMETRY_MAX_IMAGE_WIDTH = env.int("GEOMETRY_MAX_IMAGE_WIDTH", default=2000)
 # whole engine chain. Tests point it at a deterministic double.
 GEOMETRY_OCR_FN = env("GEOMETRY_OCR_FN", default="")
 
+# ── OCR at parse (documents/parsing.py) ──────────────────────────────────────
+# A PDF/image with no text layer is OCR'd with Tesseract so it can be classified
+# instead of going straight to the human queue. Pages past the cap are skipped
+# (bounds parse time on a long scan). PARSE_OCR_FN: dotted path to an
+# ocr(content, mime) -> list[str] double, replacing the Tesseract boundary.
+PARSE_OCR_ENABLED = env.bool("PARSE_OCR_ENABLED", default=True)
+PARSE_OCR_MAX_PAGES = env.int("PARSE_OCR_MAX_PAGES", default=30)
+PARSE_OCR_PAGE_TIMEOUT = env.int("PARSE_OCR_PAGE_TIMEOUT", default=60)  # seconds; a slower page reads as empty
+PARSE_OCR_FN = env("PARSE_OCR_FN", default="")
+
 # Cap on concurrent gemini calls (design §6) — enforced as a Prefect global
 # concurrency limit (tag "gemini") when the extract fan-out runs under the
 # self-hosted deployment. Keeps workers × per-call concurrency under the quota.

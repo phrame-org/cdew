@@ -1,14 +1,24 @@
 """Parse: SourceDocument → DocumentText via markitdown (design §5).
 
 markitdown converts PDF/DOCX/XLSX/image/HTML → Markdown text. v1 keeps text +
-character offsets (no bounding boxes). Text-less results (scanned/image with no
-text layer) are flagged to the human-classification queue.
+character offsets (no bounding boxes).
+
+A PDF or image with no text layer (a scan, a phone photo) parses to nothing in
+markitdown, so it falls back to OCR (`ocr_pages`: Tesseract, the same in-container
+engine the review overlay uses). Its text is what the classifier reads and what
+provenance snippets resolve against; extraction still reads the original
+PDF/image. Only a document that is still text-less after OCR goes to the
+human-classification queue.
 
 Runs inline for Phase 1; Phase 2 moves this into a Prefect task unchanged.
 """
+import itertools
 import logging
 import os
 import tempfile
+
+from django.conf import settings
+from django.utils.module_loading import import_string
 
 from .models import DocumentStatus, DocumentText
 
@@ -16,8 +26,11 @@ logger = logging.getLogger("apps.documents")
 
 PARSER = "markitdown"
 PARSER_VERSION = "1"
+OCR_PARSER = "tesseract"
+OCR_PARSER_VERSION = "1"
 # Below this many non-whitespace chars, treat the parse as empty (scanned/image).
 PARSE_MIN_CHARS = 16
+PAGE_SEPARATOR = "\n\n"
 
 _md = None
 
@@ -52,6 +65,86 @@ def _extract_text(data: bytes, suffix: str) -> tuple[str, bool]:
             os.unlink(tmp_path)
 
 
+def _pdf_page_count(data: bytes) -> int:
+    try:
+        import pypdfium2 as pdfium
+
+        pdf = pdfium.PdfDocument(data)
+        try:
+            return len(pdf)
+        finally:
+            pdf.close()
+    except Exception:
+        return 1
+
+
+def _needs_ocr(text: str, data: bytes, mime: str | None) -> bool:
+    """Should this parse fall back to OCR? Only a PDF or image can be OCR'd.
+
+    - An image: always. markitdown's image text is metadata at best (EXIF via
+      exiftool, where installed), never the page's content.
+    - A PDF: when its text layer is thinner than ``GEOMETRY_MIN_TEXT_CHARS`` a page
+      — the same scan test the geometry chain uses — so a scan carrying a small
+      text layer (a stamp, a header a PDF tool added) is still OCR'd.
+    """
+    if not (mime and settings.PARSE_OCR_ENABLED):
+        return False
+    if mime.startswith("image/"):
+        return True
+    if mime != "application/pdf":
+        return False
+    if len(text) < PARSE_MIN_CHARS:
+        return True
+    chars = sum(not c.isspace() for c in text)
+    return chars < settings.GEOMETRY_MIN_TEXT_CHARS * max(1, _pdf_page_count(data))
+
+
+def ocr_pages(content: bytes, mime: str) -> list[str]:
+    """OCR each page of a scanned PDF or an image with Tesseract; one string per
+    page, at most ``PARSE_OCR_MAX_PAGES``. A page that fails or runs past
+    ``PARSE_OCR_PAGE_TIMEOUT`` seconds reads as empty; ``[]`` when Tesseract isn't
+    installed or the file can't be rendered — the document then goes to the human
+    queue, as before OCR existed. ``settings.PARSE_OCR_FN`` swaps this boundary
+    for a test double."""
+    path = getattr(settings, "PARSE_OCR_FN", "")
+    if path:
+        return import_string(path)(content, mime)
+    import pytesseract
+
+    from .geometry.engines import page_images
+
+    try:
+        pytesseract.get_tesseract_version()
+    except (pytesseract.TesseractNotFoundError, OSError):
+        logger.info("parse: tesseract not installed; skipping OCR")
+        return []
+    pages = []
+    try:
+        for number, image, _size in itertools.islice(page_images(content, mime), settings.PARSE_OCR_MAX_PAGES):
+            try:
+                pages.append(pytesseract.image_to_string(image, timeout=settings.PARSE_OCR_PAGE_TIMEOUT))
+            except Exception as exc:  # a timeout (RuntimeError) or a Tesseract error on this page
+                # Never log exception text — it can carry PHI. Safe category only.
+                logger.warning("parse: OCR failed on page %d err=%s", number, type(exc).__name__)
+                pages.append("")
+    except Exception as exc:  # the file itself can't be opened or rendered
+        logger.warning("parse: OCR could not render the document err=%s", type(exc).__name__)
+        return []
+    return pages
+
+
+def _join_pages(pages: list[str]) -> tuple[str, list[dict]]:
+    """Join per-page text with blank lines; record each page's char span."""
+    parts, spans, at = [], [], 0
+    for index, page in enumerate(p.strip() for p in pages):
+        if parts:
+            at += len(PAGE_SEPARATOR)
+        parts.append(page)
+        spans.append({"index": index, "char_start": at, "char_end": at + len(page), "char_len": len(page)})
+        at += len(page)
+    return PAGE_SEPARATOR.join(parts), spans
+
+
 def parse_document(doc) -> DocumentText:
     """Parse a document's original bytes into a DocumentText and update status."""
     with doc.file.open("rb") as fh:
@@ -59,25 +152,36 @@ def parse_document(doc) -> DocumentText:
 
     text, ok = _extract_text(data, _suffix_for(doc))
     text = text.strip()
+    parser, version = PARSER, PARSER_VERSION
+    pages = [{"index": 0, "char_start": 0, "char_end": len(text), "char_len": len(text)}]
+
+    # No (or too thin a) text layer — a scan or a photo → OCR it, so it can still
+    # be classified. For an image OCR is the only real content; for a PDF it wins
+    # only when it read more than the text layer.
+    if ok and _needs_ocr(text, data, doc.mime):
+        ocr_text, ocr_spans = _join_pages(ocr_pages(data, doc.mime))
+        is_image = doc.mime.startswith("image/")
+        if len(ocr_text.strip()) >= PARSE_MIN_CHARS and (is_image or len(ocr_text) > len(text)):
+            text, pages, parser, version = ocr_text, ocr_spans, OCR_PARSER, OCR_PARSER_VERSION
     n = len(text)
 
     dt, _ = DocumentText.objects.update_or_create(
         document=doc,
         defaults={
-            "parser": PARSER,
-            "version": PARSER_VERSION,
+            "parser": parser,
+            "version": version,
             "content": text,
             "char_len": n,
-            "pages": [{"index": 0, "char_start": 0, "char_end": n, "char_len": n}],
+            "pages": pages,
         },
     )
 
     if not ok:
         doc.status = DocumentStatus.PARSE_FAILED
     elif n < PARSE_MIN_CHARS:
-        doc.status = DocumentStatus.NEEDS_CLASSIFICATION  # scanned/image → human queue
+        doc.status = DocumentStatus.NEEDS_CLASSIFICATION  # still text-less after OCR → human queue
     else:
         doc.status = DocumentStatus.PARSED
     doc.save(update_fields=["status", "updated_at"])
-    logger.info("parse: doc=%s status=%s chars=%d", doc.id, doc.status, n)
+    logger.info("parse: doc=%s status=%s parser=%s chars=%d pages=%d", doc.id, doc.status, parser, n, len(pages))
     return dt

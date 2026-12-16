@@ -13,6 +13,17 @@ _PNG_1x1 = base64.b64decode(
 )
 
 
+OCR_MARKER = b"FAKE-OCR:"
+
+
+def fake_parse_ocr(content: bytes, mime_type: str) -> list[str]:
+    """OCR-at-parse double: the text after ``FAKE-OCR:`` in the bytes, one page per
+    form feed; nothing for bytes without the marker (so an ordinary test image
+    still parses to no text and goes to the human queue)."""
+    _, marker, rest = bytes(content).partition(OCR_MARKER)
+    return rest.decode("utf-8", "ignore").split("\f") if marker else []
+
+
 def fake_ocr(content: bytes, mime_type: str) -> dict:
     text = content.decode("utf-8", "ignore") if isinstance(content, bytes | bytearray) else str(content)
     tokens = []

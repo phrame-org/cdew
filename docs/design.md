@@ -193,10 +193,15 @@ which is why it fits a multi-format pipeline. v1 relies on its **text + characte
 **not** emit bounding boxes.
 
 - **PDF / DOCX / XLSX / MD / txt:** direct markitdown conversion.
-- **Scanned PDF / image with no text layer:** markitdown yields little/no text. v1 flags these to the
-  human-classification queue (can't extract from an image without OCR) and **measures how often it
-  happens** — that volume is the trigger to add a geometry OCR engine (Chandra/DeepSeek), tracked as a
-  future option in [`TODO.md`](../TODO.md) (would also unlock pixel-level provenance, §9).
+- **Scanned PDF / image with no text layer:** markitdown yields little/no text, so parse falls back to
+  **Tesseract OCR** (the in-container engine §9 already uses) for every image and for a PDF whose text
+  layer is under `GEOMETRY_MIN_TEXT_CHARS` a page (a scan with only a stamp still counts as a scan). It
+  reads page by page (`PARSE_OCR_MAX_PAGES` cap, `PARSE_OCR_PAGE_TIMEOUT` per page), with a char span per page
+  in `DocumentText.pages` (`parser = "tesseract"`). The OCR text is what the classifier reads and what
+  provenance snippets resolve against; extraction still reads the original PDF/image. Only a document
+  still text-less after OCR (Tesseract missing, an unreadable image, `PARSE_OCR_ENABLED` off) goes to
+  the human-classification queue. A layout-aware VLM OCR (Chandra/DeepSeek) stays a future option in
+  [`TODO.md`](../TODO.md) if Tesseract's accuracy on real scans isn't enough.
 - Output is cached and versioned (`DocumentText.parser`, `.version`); a parser bump re-parses
   explicitly.
 
