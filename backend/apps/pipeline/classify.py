@@ -34,6 +34,9 @@ def apply_taxonomy(taxonomy, raw_scores, low_floor=DEFAULT_LOW_FLOOR):
 
     - Each type scored independently; those at/above their threshold are routed.
     - Unknown types (not in the taxonomy) are dropped.
+    - A routed type marked ``exclusive`` (e.g. full_medical_records: a bundle holds
+      labs, imaging and visit notes, but routes to the records extractor alone)
+      drops every non-exclusive routed type. Scores still list every type.
     - Empty routed set → unclassified; reason distinguishes a plausible-but-under-
       threshold best score (`ambiguous`) from nothing above the floor
       (`out_of_taxonomy`).
@@ -52,6 +55,9 @@ def apply_taxonomy(taxonomy, raw_scores, low_floor=DEFAULT_LOW_FLOOR):
 
     scores = [{"type": t, "confidence": best.get(t, 0.0)} for t in thresholds]
     routed = sorted(t for t, c in best.items() if c >= thresholds[t])
+    exclusive = {t["type"] for t in taxonomy if t.get("exclusive") is True}
+    if exclusive & set(routed):
+        routed = [t for t in routed if t in exclusive]
 
     if routed:
         return scores, routed, ClassificationOutcome.ROUTED, ""

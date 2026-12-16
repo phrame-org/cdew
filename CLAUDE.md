@@ -68,8 +68,9 @@ Per-document flow: **ingest → parse → classify → route → extract → sta
    deployment, store `flow_run_id`). This mirrors hk-labs' `TASK_BACKEND` pattern.
 
 Classification is **multi-label**: each taxonomy type is scored independently (zero/one/many types
-per doc). No type above its threshold → the doc routes to the **human-classification queue**, never
-dropped (`NEEDS_CLASSIFICATION` status). Routing (`prompts/resolve.py`) maps routed types → the
+per doc). A routed type marked `exclusive` in the taxonomy (`full_medical_records`) drops the other
+routed types (`classify.apply_taxonomy`). No type above its threshold → the doc routes to the
+**human-classification queue**, never dropped (`NEEDS_CLASSIFICATION` status). Routing (`prompts/resolve.py`) maps routed types → the
 union of enabled extractors whose `triggers_on_types` intersect.
 
 ### LLM layer — `prompts/agents.py` (design §10)
