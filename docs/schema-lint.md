@@ -217,6 +217,7 @@ taxonomy.
 | `E060` | error | A `type` is empty or not a unique slug (`^[a-z][a-z0-9_]*$`), or duplicated. |
 | `E061` | error | `threshold` missing or outside `[0, 1]`. |
 | `E062` | error | `promop_doc_type` names a document type promop doesn't have (checked against the synced `DocumentType`s). |
+| `E063` | error | `exclusive` is present but not a boolean. A routed exclusive type drops every non-exclusive routed type. |
 | `W110` | warn | A `type` has an empty `prompt` (`description` accepted as legacy; the classifier leans on it). |
 | `W111` | warn | A `type` names no `promop_doc_type`; it will count as promop's `OTHER`. |
 

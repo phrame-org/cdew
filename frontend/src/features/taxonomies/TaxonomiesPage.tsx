@@ -4,6 +4,7 @@ import { Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -26,26 +27,39 @@ interface TaxRow {
   prompt: string;
   threshold: number;
   promop_doc_type: string; // promop's PatientDocument.doc_type (P3, #97); "" = none
+  exclusive: boolean; // routed → the document routes to exclusive types only (classify.apply_taxonomy)
 }
 
-const EMPTY_ROW: TaxRow = { type: "", prompt: "", threshold: 0.5, promop_doc_type: "" };
+const EMPTY_ROW: TaxRow = { type: "", prompt: "", threshold: 0.5, promop_doc_type: "", exclusive: false };
 const NONE = "__none__"; // Select can't hold "" as a value
 
 // `prompt` is the canonical per-type field; older versions used `description`.
 function toRows(taxonomy: unknown[]): TaxRow[] {
   return (
-    taxonomy as { type?: string; prompt?: string; description?: string; threshold?: number; promop_doc_type?: string }[]
+    taxonomy as {
+      type?: string;
+      prompt?: string;
+      description?: string;
+      threshold?: number;
+      promop_doc_type?: string;
+      exclusive?: boolean;
+    }[]
   ).map((t) => ({
     type: t.type ?? "",
     prompt: t.prompt ?? t.description ?? "",
     threshold: typeof t.threshold === "number" ? t.threshold : 0.5,
     promop_doc_type: t.promop_doc_type ?? "",
+    exclusive: t.exclusive === true,
   }));
 }
 
-/** Rows as saved: an unset promop document type is left out, not stored as "". */
+/** Rows as saved: an unset promop document type and a false `exclusive` are left out. */
 const toTaxonomy = (rows: TaxRow[]) =>
-  rows.map(({ promop_doc_type, ...r }) => (promop_doc_type ? { ...r, promop_doc_type } : r));
+  rows.map(({ promop_doc_type, exclusive, ...r }) => ({
+    ...r,
+    ...(promop_doc_type ? { promop_doc_type } : {}),
+    ...(exclusive ? { exclusive } : {}),
+  }));
 
 /** Taxonomies (design §8): the classifier's prompt + the list of document types
  * it scores. Each row is a type with the description that guides classification
@@ -182,6 +196,12 @@ export function TaxonomiesPage() {
                         <TableHead className="w-44">promop document type</TableHead>
                         <TableHead>Prompt (how to classify it)</TableHead>
                         <TableHead className="w-24">Threshold</TableHead>
+                        <TableHead
+                          className="w-20 text-center"
+                          title="When this type is routed, the document routes to exclusive types only (e.g. a records bundle: not also to the types of the reports inside it)"
+                        >
+                          Exclusive
+                        </TableHead>
                         <TableHead className="w-10" />
                       </TableRow>
                     </TableHeader>
@@ -242,6 +262,14 @@ export function TaxonomiesPage() {
                               onChange={(e) => setRow(i, { threshold: Number(e.target.value) })}
                             />
                           </TableCell>
+                          <TableCell className="text-center">
+                            <Checkbox
+                              checked={r.exclusive}
+                              disabled={!isDraft}
+                              aria-label={`${r.type || "type"} is exclusive`}
+                              onCheckedChange={(c) => setRow(i, { exclusive: c === true })}
+                            />
+                          </TableCell>
                           <TableCell>
                             {isDraft && (
                               <Button
@@ -258,7 +286,7 @@ export function TaxonomiesPage() {
                       ))}
                       {rows.length === 0 && (
                         <TableRow>
-                          <TableCell colSpan={5} className="py-6 text-center text-muted-foreground">
+                          <TableCell colSpan={6} className="py-6 text-center text-muted-foreground">
                             No types yet.
                           </TableCell>
                         </TableRow>
