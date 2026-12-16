@@ -81,24 +81,67 @@ def _document_binary(doc) -> dict | None:
         return None
 
 
-def resolve_span(text: str, prov: dict, *, trust_snippet: bool = False):
-    """Return (char_start, char_end, ok). The verbatim snippet is authoritative:
-    if it's found in the text we use its real offsets (LLMs often miscount);
-    otherwise we accept in-range given offsets. When ``trust_snippet`` (the model
-    read the original PDF/image, not this text), a non-empty snippet grounds the
-    fact even if it isn't findable in the flattened text — char offsets then just
-    can't drive the text-view highlight (the bbox overlay does, #68)."""
+# How a fact's provenance was grounded (``provenance.grounding``):
+#   exact       the snippet is in the parsed text, verbatim
+#   normalized  the snippet is in the parsed text once whitespace and case are ignored
+#   offsets     no snippet match; the model's char offsets select a non-empty span of
+#               the text it was given (text input only)
+#   image       the model read the original PDF/image; its snippet isn't in the parsed
+#               text (OCR or layout differs), so it can't be located there
+#   none        nothing grounds the fact → flagged
+LOCATED = frozenset({"exact", "normalized", "offsets"})
+
+
+def _normalized(s: str) -> tuple[str, list[int]]:
+    """``s`` with whitespace runs collapsed to one space and lower-cased, plus each
+    normalized char's index in ``s``."""
+    out, where = [], []
+    for i, ch in enumerate(s):
+        if ch.isspace():
+            if out and out[-1] != " ":
+                out.append(" ")
+                where.append(i)
+            continue
+        for low in ch.lower():
+            out.append(low)
+            where.append(i)
+    return "".join(out), where
+
+
+def _find_normalized(text: str, snippet: str) -> tuple[int, int] | None:
+    norm_snip = _normalized(snippet)[0].strip()
+    if not norm_snip:
+        return None
+    norm_text, where = _normalized(text)
+    idx = norm_text.find(norm_snip)
+    if idx == -1:
+        return None
+    return where[idx], where[idx + len(norm_snip) - 1] + 1
+
+
+def resolve_span(text: str, prov: dict, *, multimodal: bool = False) -> tuple[int, int, str]:
+    """Return ``(char_start, char_end, grounding)`` — see ``LOCATED`` above.
+
+    The verbatim snippet is authoritative: found in the text, its real offsets win
+    (LLMs often miscount). The model's own offsets count only when it read this
+    text (``multimodal`` False) and they select a non-empty span. When the model
+    read the original PDF/image (``multimodal``), a snippet missing from the parsed
+    text still grounds the fact as ``image``: the bbox overlay can locate it (#68),
+    but it is not located in the text."""
     snippet = (prov.get("snippet") or "").strip()
     if snippet:
         idx = text.find(snippet)
         if idx != -1:
-            return idx, idx + len(snippet), True
+            return idx, idx + len(snippet), "exact"
+        span = _find_normalized(text, snippet)
+        if span:
+            return span[0], span[1], "normalized"
     cs, ce = prov.get("char_start"), prov.get("char_end")
-    if isinstance(cs, int) and isinstance(ce, int) and 0 <= cs <= ce <= len(text):
-        return cs, ce, True
-    if trust_snippet and snippet:
-        return 0, 0, True
-    return (cs if isinstance(cs, int) else 0), (ce if isinstance(ce, int) else 0), False
+    if not multimodal and isinstance(cs, int) and isinstance(ce, int) and 0 <= cs < ce <= len(text):
+        return cs, ce, "offsets"
+    if multimodal and snippet:
+        return 0, 0, "image"
+    return 0, 0, "none"
 
 
 def run_extractor(context: ExtractionContext, definition, version, *, model=None) -> list[ExtractionRecord]:
@@ -109,7 +152,8 @@ def run_extractor(context: ExtractionContext, definition, version, *, model=None
     records = []
     for f in raw:
         prov_in = f.get("provenance", {}) or {}
-        cs, ce, ok = resolve_span(text, prov_in, trust_snippet=document is not None)
+        cs, ce, grounding = resolve_span(text, prov_in, multimodal=document is not None)
+        ok = grounding != "none"
         object_type = f.get("object_type", "") if typed else ""
         if typed and object_type not in version.object_types:
             ok = False  # the output model forbids this; a double or a bad payload — flag, don't trust
@@ -122,6 +166,7 @@ def run_extractor(context: ExtractionContext, definition, version, *, model=None
             "char_start": cs,
             "char_end": ce,
             "snippet": prov_in.get("snippet", ""),
+            "grounding": grounding,
             "bbox": None,  # reserved (geometry OCR, TODO.md)
             "extractor": {
                 "key": definition.key,

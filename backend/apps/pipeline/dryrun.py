@@ -12,7 +12,7 @@ from collections import Counter
 from django.utils import timezone
 
 from .classify import _scores_fn, apply_taxonomy
-from .extract import _document_binary, _facts_fn, resolve_span
+from .extract import LOCATED, _document_binary, _facts_fn, resolve_span
 
 logger = logging.getLogger("apps.pipeline")
 
@@ -53,11 +53,12 @@ def _extractor_result(version, text, document=None):
     facts = []
     for f in _facts_fn()(version, text, document=document):
         prov = f.get("provenance", {}) or {}
-        cs, ce, ok = resolve_span(text, prov, trust_snippet=document is not None)
+        cs, ce, grounding = resolve_span(text, prov, multimodal=document is not None)
         row = {
             "data": clean_fact_data(f.get("data")) if typed else f.get("data", {}),
             "snippet": prov.get("snippet", ""),
-            "char_start": cs, "char_end": ce, "resolved": ok,
+            # "resolved" (the test set's Grounded): located in the parsed text.
+            "char_start": cs, "char_end": ce, "resolved": grounding in LOCATED, "grounding": grounding,
             "confidence": prov.get("confidence"),
         }
         if typed:

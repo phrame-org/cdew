@@ -418,6 +418,7 @@ Every staged attribute carries:
     "page": 2,                              // section index for non-paginated formats
     "char_start": 1840, "char_end": 1872,   // offsets into DocumentText page 2
     "snippet": "Hemoglobin 9.1 g/dL (L)",   // verbatim support (PHI)
+    "grounding": "exact",                   // see below
     "bbox": null,                           // reserved; populated only if a geometry engine is added
     "extractor": { "key": "lab_report", "version_id": 42, "version": 3, "model": "gemini-2.5-flash" },
     "confidence": 0.93,
@@ -425,6 +426,18 @@ Every staged attribute carries:
   }
 }
 ```
+
+`grounding` records how the snippet was tied to the document (`pipeline/extract.py: resolve_span`):
+
+| Value | Meaning |
+|---|---|
+| `exact` | The snippet is in the parsed text, verbatim; its offsets replace the model's. |
+| `normalized` | The snippet is in the parsed text once whitespace and case are ignored. |
+| `offsets` | No snippet match; the model's offsets select a non-empty span of the text it was given (text input only). |
+| `image` | The model read the original PDF/image and its snippet isn't in the parsed text; offsets are `0, 0`. |
+| `none` | Nothing grounds the fact; it is staged as `flagged`. |
+
+The first three are **located in the text**; only those count as grounded in the test-set metrics.
 
 In the review UI, clicking a fact highlights `[char_start, char_end)` in the rendered parsed text.
 Each fact is **auditable** (who/what/where), **reviewable** (click → highlight), and **re-derivable**

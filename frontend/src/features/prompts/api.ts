@@ -181,7 +181,10 @@ export interface DryRunFact {
   snippet: string;
   char_start: number;
   char_end: number;
+  /** Located in the parsed text (grounding exact / normalized / offsets) — the test set's Grounded. */
   resolved: boolean;
+  /** How provenance was grounded; "image" = read from the original, not found in the parsed text. */
+  grounding?: "exact" | "normalized" | "offsets" | "image" | "none";
   confidence: number | null;
 }
 

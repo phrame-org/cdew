@@ -108,9 +108,10 @@ class LlmTaskTests(TestCase):
         assert sample.extracted_payload is not None and sample.extracted_version_id == lab.active_version_id
 
     def test_dry_run_extracts_from_original_pdf(self):
-        # #84: a PDF test sample is extracted from the original document, and a
-        # snippet the model read from it grounds the fact (resolved) even though
-        # it isn't contiguous in the flattened text.
+        # #84: a PDF test sample is extracted from the original document. A snippet
+        # the model read from it grounds the fact as "image", but it isn't located
+        # in the flattened text, so it doesn't count as resolved (the test set's
+        # Grounded).
         from apps.documents.models import DocumentText
         from apps.pipeline.dryrun import dry_run_sample
         from apps.prompts.models import PromptDefinition, PromptTestSample
@@ -129,7 +130,8 @@ class LlmTaskTests(TestCase):
         with patch("apps.pipeline.dryrun._facts_fn", return_value=spy):
             row = dry_run_sample(lab.active_version, sample)
         assert seen["document"] is not None and seen["document"]["media_type"] == "application/pdf"
-        assert row["facts"][0]["resolved"] is True  # grounded by snippet, not char-offset
+        fact = row["facts"][0]
+        assert (fact["grounding"], fact["resolved"]) == ("image", False)
 
 
 class PipelineServiceTests(TestCase):
