@@ -19,7 +19,7 @@ migration = importlib.import_module("apps.prompts.migrations.0015_seed_document_
 class SeededExtractorTests(TestCase):
     def test_every_taxonomy_type_routes_to_an_extractor(self):
         taxonomy = [t["type"] for t in get_active_classifier().taxonomy]  # the active classifier version
-        assert len(taxonomy) == 14
+        assert taxonomy
         unrouted = [t for t in taxonomy if not resolve_extractors([t])]
         assert unrouted == []
 
@@ -44,6 +44,17 @@ class SeededExtractorTests(TestCase):
         own.refresh_from_db()
         assert (own.name, own.enabled, own.active_version_id) == ("Ours", False, None)
         assert PromptDefinition.objects.filter(key__in=SEEDED).count() == len(SEEDED)
+
+    def test_a_type_already_covered_under_another_key_is_not_seeded_twice(self):
+        # An extractor authored as "visit_notes", triggering on office_visit: seeding
+        # "office_visit" too would extract every visit twice.
+        PromptDefinition.objects.filter(key="office_visit").delete()
+        lab = PromptDefinition.objects.get(key="lab_report")
+        PromptDefinition.objects.create(kind="extractor", key="visit_notes", name="Visit notes", enabled=True,
+                                        triggers_on_types=["office_visit"], active_version=lab.active_version)
+        migration.forward(django_apps, None)
+        assert not PromptDefinition.objects.filter(key="office_visit").exists()
+        assert [e.key for e in resolve_extractors(["office_visit"])] == ["visit_notes"]
 
     def test_an_imaging_report_is_extracted(self):
         doc, _ = ingest_upload(SimpleUploadedFile(

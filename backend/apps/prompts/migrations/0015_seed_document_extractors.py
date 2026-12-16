@@ -4,8 +4,9 @@ Before this, documents routed to imaging, cytometry, immunohistochemistry, full
 medical records, consent or advance directive were classified but produced no
 facts, and office visits only had an extractor where one was authored in the UI.
 Each extractor below is object-typed over the existing catalog types, published
-and enabled. A key that already exists (e.g. an `office_visit` authored on a
-deployment) is left untouched.
+and enabled. A seed is skipped when its key already exists (e.g. an
+`office_visit` authored on a deployment, left untouched) or when enabled,
+published extractors already cover all of its trigger types under other keys.
 """
 from django.db import migrations
 from django.utils import timezone
@@ -121,6 +122,13 @@ def forward(apps, schema_editor):
         if PromptDefinition.objects.filter(key=spec["key"]).exists():
             continue
         if any(t not in catalog for t in spec["object_types"]):
+            continue
+        # Types an enabled, published extractor already covers (whatever its key):
+        # seeding another would extract the same documents twice.
+        covered = {t for d in PromptDefinition.objects.filter(kind="extractor", enabled=True,
+                                                              active_version__isnull=False)
+                   for t in d.triggers_on_types or []}
+        if set(spec["triggers"]) <= covered:
             continue
         definition = PromptDefinition.objects.create(
             kind="extractor",
