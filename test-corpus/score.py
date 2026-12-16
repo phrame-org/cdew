@@ -54,7 +54,8 @@ def phase1(docs, manifest, meta):
     rows, problems = [], []
     for d in docs:
         m, t = manifest[d["file"]], d.get("text") or {}
-        want = "tesseract" if image_only(d["file"]) else "markitdown"
+        want = "llm:<model>" if image_only(d["file"]) else "markitdown"
+        parser = t.get("parser") or ""
         checks = []
         if d.get("upload_error"):
             checks.append(f"upload HTTP {d['upload_error']}")
@@ -62,8 +63,13 @@ def phase1(docs, manifest, meta):
             checks.append(f"job {(d.get('job') or {}).get('status')} {(d.get('job') or {}).get('errors') or ''}".strip())
         if d.get("status") == "parse_failed":
             checks.append("parse failed")
-        if t.get("parser") != want:
-            checks.append(f"parser {t.get('parser')} (want {want})")
+        if image_only(d["file"]):
+            if parser == "tesseract":
+                checks.append("parser tesseract (model transcription fell back)")
+            elif not parser.startswith("llm:"):
+                checks.append(f"parser {parser or '—'} (want {want})")
+        elif parser != want:
+            checks.append(f"parser {parser or '—'} (want {want})")
         if (t.get("char_len") or 0) < 16:
             checks.append("no text")
         if m["format"] in ("xlsx", "docx", "md") and "|" not in (t.get("content") or ""):
