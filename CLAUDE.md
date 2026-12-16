@@ -125,7 +125,8 @@ Vite + React 19 + TS + Tailwind v4 + shadcn + @tanstack/react-query v5. House co
 ## Workflow
 
 - `dev` is the default working branch — open PRs into `dev`. **`dev` → staging, `main` →
-  production** (later). Repo: `healthkey-ai/cdew` (private).
+  production** (later). Repo: `phrame-org/cdew` (private; moved from `healthkey-ai/cdew`, whose
+  URLs still redirect).
 - **NEVER push directly to `dev` (or `main`) — every change lands via a PR**, no matter how
   small (hotfixes, docs, one-liners included). Branch → push → PR → CI green → merge. `dev` and
   `main` are branch-protected (PR-only); **GitHub Actions CI** (backend `ci.sh` + frontend

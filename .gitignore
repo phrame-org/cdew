@@ -18,6 +18,10 @@ node_modules/
 frontend/dist/
 *.tsbuildinfo
 
+# Test-corpus runs (scorecards go to test-corpus/baselines/ when kept) + the run's refresh token
+test-corpus/runs/
+test-corpus/.refresh
+
 # Editor / OS
 .DS_Store
 .idea/
