@@ -19,7 +19,7 @@ from django.utils.module_loading import import_string
 
 from apps.documents.models import ExtractionRecord, ExtractionStatus
 from apps.prompts.adhoc import AD_HOC_KEY
-from apps.prompts.agents import _is_multimodal_mime, extract_facts
+from apps.prompts.agents import _is_multimodal_mime, extract_facts, resolve_model_name
 from apps.prompts.resolve import resolve_extractors
 
 logger = logging.getLogger("apps.pipeline")
@@ -175,7 +175,7 @@ def run_extractor(context: ExtractionContext, definition, version, *, model=None
                 "key": definition.key,
                 "version_id": version.id,
                 "version": version.version,
-                "model": version.model,
+                "model": resolve_model_name(version),  # the model that ran, not the version's pin
             },
             "confidence": confidence,
             "extracted_at": timezone.now().isoformat(),

@@ -1,7 +1,7 @@
 from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 
 from apps.documents.ingest import ingest_upload
 from apps.documents.models import ExtractionRecord, ExtractionStatus
@@ -203,3 +203,19 @@ class MultimodalExtractTests(TestCase):
         extract_document(_ctx(doc, ["lab_results", "fish"]))
         keys = set(doc.extractions.values_list("extractor_key", flat=True))
         assert keys == {"lab_report", "genetics_report"}
+
+
+@override_settings(LLM_PROVIDER="anthropic", LLM_MODEL="claude-opus-5")
+class RecordedModelTests(TestCase):
+    """Facts and classifications record the model that ran. On a Claude deployment,
+    a version pinned to Gemini runs on LLM_MODEL (agents.resolve_model_name)."""
+
+    def test_provenance_and_classification_record_the_model_that_ran(self):
+        from apps.pipeline.classify import classify_document
+
+        lab = PromptDefinition.objects.get(key="lab_report")
+        assert lab.active_version.model.startswith("gemini")  # the seeded pin
+        doc = _parsed(b"Hemoglobin 9.1 g/dL\nSodium 140 mmol/L")
+        assert classify_document(doc).model == "claude-opus-5"
+        extract_document(_ctx(doc, ["lab_results"]))
+        assert {r.provenance["extractor"]["model"] for r in doc.extractions.all()} == {"claude-opus-5"}

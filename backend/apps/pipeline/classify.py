@@ -14,7 +14,7 @@ from apps.documents.models import (
     DocumentStatus,
     UnclassifiedReason,
 )
-from apps.prompts.agents import classify_scores
+from apps.prompts.agents import classify_scores, resolve_model_name
 from apps.prompts.resolve import get_active_classifier
 
 logger = logging.getLogger("apps.pipeline")
@@ -77,7 +77,7 @@ def classify_document(doc) -> DocumentClassification:
             "outcome": outcome,
             "reason": reason,
             "classifier_version_id": version.id,
-            "model": version.model,
+            "model": resolve_model_name(version),  # the model that ran, not the version's pin
         },
     )
 
