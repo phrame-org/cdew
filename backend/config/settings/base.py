@@ -280,6 +280,7 @@ GEOMETRY_OCR_FN = env("GEOMETRY_OCR_FN", default="")
 # ocr(content, mime) -> list[str] double, replacing the Tesseract boundary.
 PARSE_OCR_ENABLED = env.bool("PARSE_OCR_ENABLED", default=True)
 PARSE_OCR_MAX_PAGES = env.int("PARSE_OCR_MAX_PAGES", default=30)
+PARSE_OCR_PAGE_TIMEOUT = env.int("PARSE_OCR_PAGE_TIMEOUT", default=60)  # seconds; a slower page reads as empty
 PARSE_OCR_FN = env("PARSE_OCR_FN", default="")
 
 # Cap on concurrent gemini calls (design §6) — enforced as a Prefect global

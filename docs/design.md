@@ -194,7 +194,9 @@ which is why it fits a multi-format pipeline. v1 relies on its **text + characte
 
 - **PDF / DOCX / XLSX / MD / txt:** direct markitdown conversion.
 - **Scanned PDF / image with no text layer:** markitdown yields little/no text, so parse falls back to
-  **Tesseract OCR** (the in-container engine §9 already uses), page by page, with a char span per page
+  **Tesseract OCR** (the in-container engine §9 already uses) for every image and for a PDF whose text
+  layer is under `GEOMETRY_MIN_TEXT_CHARS` a page (a scan with only a stamp still counts as a scan). It
+  reads page by page (`PARSE_OCR_MAX_PAGES` cap, `PARSE_OCR_PAGE_TIMEOUT` per page), with a char span per page
   in `DocumentText.pages` (`parser = "tesseract"`). The OCR text is what the classifier reads and what
   provenance snippets resolve against; extraction still reads the original PDF/image. Only a document
   still text-less after OCR (Tesseract missing, an unreadable image, `PARSE_OCR_ENABLED` off) goes to

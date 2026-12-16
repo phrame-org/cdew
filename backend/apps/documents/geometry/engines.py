@@ -103,7 +103,7 @@ def tesseract(content: bytes, mime: str) -> dict | None:
         return None
 
     pages, tokens = [], []
-    for number, image, (width, height) in _images(content, mime):
+    for number, image, (width, height) in page_images(content, mime):
         data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT)
         w, h = image.size
         for i, text in enumerate(data["text"]):
@@ -117,9 +117,10 @@ def tesseract(content: bytes, mime: str) -> dict | None:
     return {"pages": pages, "tokens": tokens} if pages else None
 
 
-def _images(content: bytes, mime: str):
+def page_images(content: bytes, mime: str):
     """``(page number, RGB image, (width, height))`` per page. A PDF page is rendered
-    at OCR resolution and keeps its size in points; an image keeps its pixels."""
+    at OCR resolution and keeps its size in points; an image keeps its pixels.
+    Shared with OCR at parse (documents/parsing.py)."""
     if mime == PDF:
         import pypdfium2 as pdfium
 

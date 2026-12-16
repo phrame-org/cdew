@@ -2,6 +2,7 @@ import base64
 import io
 import shutil
 import unittest
+from unittest.mock import patch
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
@@ -140,6 +141,32 @@ class DocumentUploadTests(APITestCase):
         t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
         assert t["parser"] == "markitdown"
 
+    def test_image_metadata_text_does_not_block_ocr(self):
+        # markitdown may emit EXIF metadata for an image (exiftool installed); that
+        # isn't the page's content, so the image is still OCR'd.
+        meta = ("ImageSize: 1x1\nMIMEType: image/png\nBitDepth: 8", True)
+        with patch("apps.documents.parsing._extract_text", return_value=meta):
+            r = self._upload("photo.png", _PNG + b"FAKE-OCR:Hemoglobin 9.1 g/dL low value", "image/png")
+        t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+        assert (t["parser"], t["content"]) == ("tesseract", "Hemoglobin 9.1 g/dL low value")
+
+    def test_pdf_with_a_thin_text_layer_is_ocrd(self):
+        # A 5-page scan whose only text layer is a stamp: too thin per page → OCR.
+        stamp = ("Received by fax 2026-12-01", True)
+        with patch("apps.documents.parsing._extract_text", return_value=stamp), \
+             patch("apps.documents.parsing._pdf_page_count", return_value=5):
+            r = self._upload("scan.pdf", b"%PDF-1.4\nFAKE-OCR:Hemoglobin 9.1 g/dL low value", "application/pdf")
+        t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+        assert t["parser"] == "tesseract"
+
+    def test_pdf_with_a_real_text_layer_is_not_ocrd(self):
+        body = ("Hemoglobin 9.1 g/dL (L) Platelets 140 K/uL Creatinine 1.6 mg/dL (H)", True)
+        with patch("apps.documents.parsing._extract_text", return_value=body), \
+             patch("apps.documents.parsing._pdf_page_count", return_value=1):
+            r = self._upload("labs.pdf", b"%PDF-1.4\nFAKE-OCR:something else entirely", "application/pdf")
+        t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+        assert (t["parser"], t["content"]) == ("markitdown", body[0])
+
     def test_unsupported_type_rejected(self):
         r = self._upload("x.bin", b"\x00\x01\x02not a real document\x03", "application/octet-stream")
         assert r.status_code == 400
@@ -149,6 +176,35 @@ class DocumentUploadTests(APITestCase):
             self._upload("labs.txt", b"Hemoglobin 9.1 g/dL SECRETVALUE42", "text/plain")
         joined = "\n".join(cm.output)
         assert "SECRETVALUE42" not in joined
+
+
+@override_settings(PARSE_OCR_FN="", PARSE_OCR_MAX_PAGES=2)
+class OcrPagesBoundaryTests(SimpleTestCase):
+    """``ocr_pages`` with Tesseract mocked: per-page failures and the page cap."""
+
+    def _run(self, texts):
+        pages = iter([(1, "img1", None), (2, "img2", None), (3, "img3", None)])
+        rendered = []
+
+        def page_images(content, mime):
+            for p in pages:
+                rendered.append(p[0])
+                yield p
+
+        with patch("pytesseract.get_tesseract_version"), \
+             patch("pytesseract.image_to_string", side_effect=texts), \
+             patch("apps.documents.geometry.engines.page_images", page_images):
+            from apps.documents.parsing import ocr_pages
+
+            return ocr_pages(b"x", "application/pdf"), rendered
+
+    def test_a_failed_page_reads_empty_and_the_rest_survive(self):
+        pages, _ = self._run([RuntimeError("Tesseract process timeout"), "page two"])
+        assert pages == ["", "page two"]
+
+    def test_stops_at_the_cap_without_rendering_past_it(self):
+        pages, rendered = self._run(["one", "two", "three"])
+        assert pages == ["one", "two"] and rendered == [1, 2]
 
 
 @unittest.skipUnless(shutil.which("tesseract"), "tesseract binary not installed")
