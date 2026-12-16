@@ -77,6 +77,19 @@ Documents about the same patient agree with each other. For example, P1's FISH, 
 whole-body CT and MRD reports tell one myeloma story, and P2's NGS, IHC, GEP, labs and visit note tell one
 breast-cancer story. That makes them useful for per-patient views as well.
 
+## Running it against a deployment
+
+See [`docs/corpus-verification-plan.md`](../docs/corpus-verification-plan.md).
+
+```sh
+# refresh token from the SPA (localStorage.cdew_refresh) → test-corpus/.refresh (git-ignored)
+uv run test-corpus/load.py --base https://cdew.onrender.com --tag r1   # upload, wait, record
+uv run test-corpus/score.py                                             # scorecard for the latest run
+```
+
+Runs land in `test-corpus/runs/<stamp>/` (git-ignored): `results.json`, `scorecard.md`, `scorecard.json`.
+A new `--tag` uploads fresh documents; reusing one hits dedup and re-reads the earlier results.
+
 ## Using it with test sets
 
 - **Classifier:** add the documents to the classifier's test set and set Expected to `expected_types`

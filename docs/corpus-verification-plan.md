@@ -5,33 +5,40 @@
 
 ## Gaps the code already predicts
 
-| # | Gap | Effect on the corpus |
-|---|---|---|
-| G1 | Parsing (markitdown) doesn't run OCR. An image-only document parses to no text, goes straight to the human queue, and is never auto-classified. Classification reads only the parsed text, so "Classify now" doesn't help either. | **15 of 39** never auto-classify: 02, 07, 09, 11, 19, 22, the four twin scans (23–26), the vendor scans (27–30) and the photo (31). |
-| G2 | No extractor covers imaging, cytometry, immunohistochemistry, full medical records, consent or advance directive. | 10, 12, 13, 14, 17, 18, 19 and 20 classify but produce no facts (#32). The office-visit extractor exists on staging only. |
-| G3 | The classifier test set can't score scans until G1 is fixed. Extractor test sets can, because extraction reads the original image. | The twin comparison works for extraction only. |
+| # | Gap | Effect on the corpus | Status |
+|---|---|---|---|
+| G1 | Parsing (markitdown) doesn't run OCR. An image-only document parses to no text, goes straight to the human queue, and is never auto-classified. Classification reads only the parsed text, so "Classify now" doesn't help either. | **15 of 39** never auto-classify: 02, 07, 09, 11, 19, 22, the four twin scans (23–26), the vendor scans (27–30) and the photo (31). | **Fixed** in #140: Tesseract OCR at parse. Follow-up G1b. |
+| G1b | Tesseract is a weak transcriber: on the scanned twins (23–30) it keeps only **64%** of the original's numbers (48–80% per file). | Classification and grounding of scans run on lossy text. Extraction is unaffected (it reads the image). | Proposed: Gemini transcription at parse, Tesseract as fallback; measure on the twins first. |
+| G2 | No extractor covers imaging, cytometry, immunohistochemistry, full medical records, consent or advance directive. | 10, 12, 13, 14, 17, 18, 19 and 20 classify but produce no facts (#32). The office-visit extractor exists on staging only. | Open (#32). |
+| G3 | The classifier test set can't score scans until G1 is fixed. Extractor test sets can, because extraction reads the original image. | The twin comparison works for extraction only. | Resolved with G1. |
 
 ## Phase 0: setup and tooling
 
-- **Patients:** map the five fictional patients to staging test patients (or all to one). Duplicate
-  detection is per patient; the twins have different bytes, so they don't collide.
-- **`test-corpus/load.py`:** upload every file through the API with its patient ref, and poll each job
-  to completion. Record document ID, status, routed types, extracted facts and geometry status in
-  `results.json`. It authenticates with a `CDEW_TOKEN` the operator supplies.
-- **`test-corpus/score.py`:** compare `results.json` with the manifest and write a Markdown scorecard
-  covering the phases below.
+- **Patients:** each fictional patient uploads under its own MRN as `patient_ref` (`SYN-100231` …);
+  the vendor samples under `SYN-VENDOR`. `--tag r2` appends `-r2`, so a new run gets fresh documents
+  instead of dedup hits. Duplicate detection is per patient; the twins have different bytes, so they
+  don't collide.
+- **`test-corpus/load.py`:** upload every file through the API (a few jobs in flight), poll each job to
+  completion, and record document ID, job and document status, parser, text, routed types and
+  extracted facts in `test-corpus/runs/<stamp>/results.json` (git-ignored). Then re-upload one file to
+  check dedup. It authenticates with a refresh token from `$CDEW_REFRESH` or `test-corpus/.refresh`
+  (git-ignored; the SPA's `localStorage.cdew_refresh`), never printed.
+- **`test-corpus/score.py`:** compare `results.json` with the manifest and write `scorecard.md` and
+  `scorecard.json` beside it. Phases 1–3 today; Phases 4–5 to follow.
 - Record what ran: the classifier and extractor version IDs and the LLM model.
 
 ## Phase 1: ingest and parse
 
 - All 39 upload. Uploading the same file again for the same patient creates no new job.
-- **Expected:** the 24 documents with text (PDF, DOCX, XLSX, TXT, MD) parse; the 15 image-only
-  documents land in the human queue (G1); nothing ends in parse failure.
+- **Expected:** the 24 documents with text (PDF, DOCX, XLSX, TXT, MD) parse with markitdown; the 15
+  image-only documents parse with Tesseract (`parser = "tesseract"`, one char span per page); nothing
+  ends in parse failure or in the human queue for lack of text.
 - **Per format:** XLSX keeps the dated rows; DOCX and Markdown keep their tables.
 
-## Phase 2: classification (the 24 text documents)
+## Phase 2: classification (all 39, scored as text documents and as scans)
 
-- Load them into the classifier test set with Expected set to `expected_types`, then Extract.
+- From the pipeline run, and in the classifier test set with Expected set to `expected_types`.
+  The scorecard reports the text documents and the scans separately; the gap is the cost of OCR.
 - **Proposed bar:** exact match at least 90%; label accuracy at least 98%; no single-type document
   routed to a wrong type.
 - **Special cases:**
@@ -44,9 +51,9 @@
 
 | Routed type | Extractor | Documents |
 |---|---|---|
-| lab_results | lab_report | 01, 03, 16, 23–30 (originals) |
-| fish, cytogenetics, gep, mrd, bone_marrow | genetics_report | 04, 05, 08 (09 and 11 only after G1) |
-| ngs | ngs_report | 06 (07 only after G1) |
+| lab_results | lab_report | 01, 02, 03, 16, 22, 23–30 (originals and scans), 31 |
+| fish, cytogenetics, gep, mrd, bone_marrow | genetics_report | 04, 05, 08, 09, 11 |
+| ngs | ngs_report | 06, 07 |
 | office_visit | office visit (staging only) | 15, 16 |
 | imaging, cytometry, IHC, records, consent, directive | none | 10, 12–14, 17, 18, 20 |
 
@@ -92,11 +99,11 @@ Save the scorecard as `test-corpus/baselines/<date>.md`, plus a JSON copy. Re-ru
 ## Deliverables
 
 - `load.py` and `score.py`, and the first baseline scorecard.
-- Issues for every confirmed gap: G1 (likely OCR at parse through the existing Tesseract engine chain),
-  G2 (#32), and anything Phases 1–6 turn up.
+- Issues for every confirmed gap: G1b (model transcription at parse), G2 (#32), and anything Phases 1–6
+  turn up.
 
-**Cost:** one LLM classification per text document plus one extraction per routed extractor, about 60
+**Cost:** one LLM classification per document plus one extraction per routed extractor, about 75
 calls per full run.
 
-**Order:** Phase 0, then Phases 1–3 (cheap; they confirm G1 and G2), then fix G1, which unblocks 15
-documents, then Phases 4–7.
+**Order:** G1 (done, #140), Phase 0 (done), then Phases 1–3, then G1b measured on the twins, then
+Phases 4–7.
