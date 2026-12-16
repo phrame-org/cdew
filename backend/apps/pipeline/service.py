@@ -161,6 +161,55 @@ def _execute_ad_hoc(job: ExtractionJob, doc, runner) -> ExtractionJob:
     return _finish(job, JobStatus.COMPLETED)
 
 
+IN_FLIGHT = (JobStatus.QUEUED, JobStatus.RUNNING)
+
+
+def recover_crashed_flow(job_id: int) -> ExtractionJob | None:
+    """The flow wrapper raised (thread dispatch). A job that never started — the
+    flow failed before ``execute_pipeline``, e.g. Prefect's ephemeral API not up
+    yet on a fresh container — runs here, Prefect-free. One that had started is
+    failed with a safe code instead of staying in flight forever."""
+    job = ExtractionJob.objects.filter(id=job_id).first()
+    if job is None or job.status not in IN_FLIGHT:
+        return job
+    if job.status == JobStatus.QUEUED and not job.started_at:
+        logger.warning("pipeline: flow failed to start; running without Prefect job=%s", job.id)
+        return execute_pipeline(job.id)
+    return _finish(job, JobStatus.FAILED, errors=[{"code": "flow_crashed"}])
+
+
+def is_stalled(job: ExtractionJob) -> bool:
+    """In flight but untouched for ``PIPELINE_STALE_MINUTES``: its thread is gone
+    (a container restart) or it never started. Every stage transition saves the
+    job, so a live one keeps moving."""
+    if job.status not in IN_FLIGHT:
+        return False
+    return (timezone.now() - job.updated_at).total_seconds() > settings.PIPELINE_STALE_MINUTES * 60
+
+
+def retry_document(doc, *, requested_by=None) -> ExtractionJob:
+    """Run a document's failed or stalled latest job again (a stalled one is
+    failed first, so only the new job is in flight). The new job is the same kind
+    — "Classify now" or an ad-hoc extraction repeats as such — once the document
+    is parsed; before that it is a full pipeline run. Runs are idempotent: each
+    step replaces its prior rows. Raises ValueError when the latest job is live
+    or completed."""
+    latest = doc.jobs.order_by("-created_at").first()
+    if latest is not None and latest.status != JobStatus.FAILED and not is_stalled(latest):
+        raise ValueError("not_retryable")
+    if latest is not None and latest.status in IN_FLIGHT:
+        _finish(latest, JobStatus.FAILED, errors=[{"code": "stalled"}])
+    same_kind = latest is not None and hasattr(doc, "text")
+    job = ExtractionJob.objects.create(
+        document=doc,
+        requested_by=requested_by,
+        classify_requested=same_kind and latest.classify_requested,
+        ad_hoc_version=latest.ad_hoc_version if same_kind else None,
+    )
+    logger.info("pipeline: retry doc=%s job=%s", doc.id, job.id)
+    return job
+
+
 def _finish(job: ExtractionJob, status: str, errors=None) -> ExtractionJob:
     job.status = status
     job.stage = Stage.DONE

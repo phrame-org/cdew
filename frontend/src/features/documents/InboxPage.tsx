@@ -2,7 +2,18 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { ChevronLeft, ChevronRight, Eye, FileText, Loader2, Trash2, UploadCloud, UserRound, Wand2 } from "lucide-react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Eye,
+  FileText,
+  Loader2,
+  RotateCcw,
+  Trash2,
+  UploadCloud,
+  UserRound,
+  Wand2,
+} from "lucide-react";
 
 import {
   AlertDialog,
@@ -37,12 +48,14 @@ import { PatientPicker } from "@/features/patients/PatientPicker";
 import { useJob } from "@/features/pipeline/api";
 import { cn } from "@/lib/utils";
 import {
+  canRetryDoc,
   DOCUMENTS_PAGE_SIZE,
   isDocProcessing,
   type SourceDocument,
   useClassifyDocument,
   useDeleteDocument,
   useDocuments,
+  useRetryDocument,
   useUploadDocument,
 } from "./api";
 import { classificationText, iconTint, statusPill, timeAgo } from "./status";
@@ -274,6 +287,7 @@ export function InboxPage() {
   const docs = useDocuments(undefined, tab === "all" ? undefined : tab, page);
   const del = useDeleteDocument();
   const classify = useClassifyDocument();
+  const retry = useRetryDocument();
   const me = useMe();
   const roles = me.data?.roles ?? [];
   const canDelete = roles.some((r) => r === "reviewer" || r === "admin");
@@ -374,6 +388,13 @@ export function InboxPage() {
                         <Loader2 className="size-3 animate-spin" />
                         {STAGE_LABELS[d.job?.stage ?? ""] ?? "Processing…"}
                       </span>
+                    ) : canRetryDoc(d) && d.status === "received" ? (
+                      <span
+                        className="inline-flex items-center rounded-md bg-destructive/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-destructive"
+                        title={d.job?.stalled ? "Processing stopped without finishing — Retry" : "Processing failed — Retry"}
+                      >
+                        {d.job?.stalled ? "Stalled" : "Failed"}
+                      </span>
                     ) : (
                       <span
                         className={cn(
@@ -410,6 +431,23 @@ export function InboxPage() {
                         }
                       >
                         <Wand2 className="size-4" /> Classify
+                      </Button>
+                    )}
+                    {canDelete && canRetryDoc(d) && (
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-8 text-muted-foreground"
+                        title="Run the failed or stalled job again"
+                        disabled={retry.isPending}
+                        onClick={() =>
+                          retry.mutate(d.id, {
+                            onSuccess: () => toast.info("Retrying…"),
+                            onError: (err) => toast.error(directoryErrorDetail(err) ?? "Could not retry"),
+                          })
+                        }
+                      >
+                        <RotateCcw className="size-4" /> Retry
                       </Button>
                     )}
                     {canAssign && !d.verified && (
