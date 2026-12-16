@@ -39,6 +39,14 @@ def _run_flow(job_id: int) -> None:
         extract_document(job_id)
     except Exception:
         logger.warning("pipeline: flow thread crashed job=%s", job_id)
+        # Never leave the job in flight: run it Prefect-free if it never started,
+        # fail it if it had (service.recover_crashed_flow).
+        try:
+            from .service import recover_crashed_flow
+
+            recover_crashed_flow(job_id)
+        except Exception:
+            logger.warning("pipeline: recovery failed job=%s", job_id)
 
 
 def _dispatch_deployment(job_id: int) -> None:

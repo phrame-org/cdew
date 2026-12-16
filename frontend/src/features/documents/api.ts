@@ -22,12 +22,18 @@ export interface SourceDocument {
   verified_at: string | null;
   deduplicated?: boolean;
   job_id?: number | null;
-  job?: { status: string; stage: string } | null; // latest pipeline job (live)
+  /** Latest pipeline job (live). `stalled`: in flight but untouched for PIPELINE_STALE_MINUTES. */
+  job?: { status: string; stage: string; stalled?: boolean } | null;
 }
 
-/** Is the document's pipeline job actively running? */
+/** Is the document's pipeline job actively running? (A stalled job isn't.) */
 export function isDocProcessing(d: SourceDocument): boolean {
-  return d.job?.status === "queued" || d.job?.status === "running";
+  return (d.job?.status === "queued" || d.job?.status === "running") && !d.job?.stalled;
+}
+
+/** Can a reviewer retry the pipeline? Its latest job failed or stalled. */
+export function canRetryDoc(d: SourceDocument): boolean {
+  return !d.verified && (d.job?.status === "failed" || Boolean(d.job?.stalled));
 }
 
 export interface DocumentText {
@@ -157,6 +163,18 @@ export function useClassifyDocument() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: async (id: number) => (await api.post<{ id: number; status: string }>(`/documents/${id}/classify/`)).data,
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: ["documents"] });
+      qc.invalidateQueries({ queryKey: ["jobs"] });
+    },
+  });
+}
+
+/** Retry (reviewer): run the whole pipeline again after a failed or stalled job. */
+export function useRetryDocument() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: number) => (await api.post<{ id: number; status: string }>(`/documents/${id}/retry/`)).data,
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["documents"] });
       qc.invalidateQueries({ queryKey: ["jobs"] });

@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from rest_framework import serializers
 
 from .models import DocumentGeometry, DocumentText, ExtractionRecord, SourceDocument
@@ -46,7 +48,11 @@ class SourceDocumentSerializer(serializers.ModelSerializer):
         status = getattr(obj, "job_status", None)
         if not status:
             return None
-        return {"status": status, "stage": getattr(obj, "job_stage", None)}
+        from apps.pipeline.service import is_stalled
+
+        updated_at = getattr(obj, "job_updated_at", None)
+        stalled = bool(updated_at) and is_stalled(SimpleNamespace(status=status, updated_at=updated_at))
+        return {"status": status, "stage": getattr(obj, "job_stage", None), "stalled": stalled}
 
     def get_has_text(self, obj) -> bool:
         return hasattr(obj, "text")

@@ -75,7 +75,8 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
     permission_classes = [HasAnyRole]
 
     def get_permissions(self):
-        if self.action in ("verify", "unverify", "destroy", "geometry", "page_image", "extract_ad_hoc", "classify"):
+        if self.action in ("verify", "unverify", "destroy", "geometry", "page_image", "extract_ad_hoc", "classify",
+                           "retry"):
             return [IsReviewer()]
         if self.action == "patient":
             return [IsAdmin()]
@@ -102,6 +103,7 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
             .annotate(
                 job_status=Subquery(latest.values("status")[:1]),
                 job_stage=Subquery(latest.values("stage")[:1]),
+                job_updated_at=Subquery(latest.values("updated_at")[:1]),
             )
         )
         patient = self.request.query_params.get("patient_ref")
@@ -237,6 +239,26 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
             return Response({"detail": "Unverify the document before classifying it again."},
                             status=status.HTTP_409_CONFLICT)
         job = ExtractionJob.objects.create(document=doc, classify_requested=True, requested_by=request.user)
+        return Response(ExtractionJobSerializer(_start(job)).data, status=status.HTTP_202_ACCEPTED)
+
+    @action(detail=True, methods=["post"])
+    def retry(self, request, pk=None):
+        """Retry (reviewer): run the whole pipeline again for a document whose
+        latest job failed or stalled (in flight but untouched for
+        PIPELINE_STALE_MINUTES — its thread died). A stalled job is failed first.
+        A verified document is refused (unverify first). Returns the new job (202)."""
+        from apps.pipeline.serializers import ExtractionJobSerializer
+        from apps.pipeline.service import retry_document
+
+        doc = self.get_object()
+        if doc.verified_at is not None:
+            return Response({"detail": "Unverify the document before running it again."},
+                            status=status.HTTP_409_CONFLICT)
+        try:
+            job = retry_document(doc, requested_by=request.user)
+        except ValueError:
+            return Response({"detail": "Only a failed or stalled job can be retried."},
+                            status=status.HTTP_409_CONFLICT)
         return Response(ExtractionJobSerializer(_start(job)).data, status=status.HTTP_202_ACCEPTED)
 
     @action(detail=True, methods=["get"])

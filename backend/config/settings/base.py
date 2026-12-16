@@ -278,6 +278,10 @@ GEOMETRY_OCR_FN = env("GEOMETRY_OCR_FN", default="")
 # instead of going straight to the human queue. Pages past the cap are skipped
 # (bounds parse time on a long scan). PARSE_OCR_FN: dotted path to an
 # ocr(content, mime) -> list[str] double, replacing the Tesseract boundary.
+# A pipeline job in flight but untouched this long has lost its thread (a
+# container restart) — the inbox offers Retry (service.is_stalled).
+PIPELINE_STALE_MINUTES = env.int("PIPELINE_STALE_MINUTES", default=15)
+
 PARSE_OCR_ENABLED = env.bool("PARSE_OCR_ENABLED", default=True)
 # Engines tried in order; the first that reads text wins. "model": the deployment's
 # multimodal LLM transcribes the original (LLM_PROVIDER / LLM_MODEL, or
