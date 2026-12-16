@@ -196,6 +196,19 @@ class PipelineServiceTests(TestCase):
         assert job.status == JobStatus.COMPLETED
         assert job.document.status == DocumentStatus.NEEDS_CLASSIFICATION
 
+    @override_settings(PIPELINE_AUTO_CLASSIFY=True)
+    def test_scanned_image_is_ocrd_and_classified(self):
+        # G1: a scan with no text layer is OCR'd at parse, so it classifies
+        # instead of waiting in the human queue.
+        scan = _PNG + b"FAKE-OCR:Hemoglobin 9.1 g/dL low value here."
+        job = ExtractionJob.objects.create(document=_doc(scan, "scan.png", "image/png"))
+        execute_pipeline(job.id)
+        job.refresh_from_db()
+        assert job.status == JobStatus.COMPLETED
+        assert job.document.text.parser == "tesseract"
+        assert job.document.status == DocumentStatus.CLASSIFIED
+        assert [h["stage"] for h in job.stage_history] == [Stage.PARSE, Stage.CLASSIFY, Stage.EXTRACT, Stage.DONE]
+
     def test_failed_on_parse_exception(self):
         job = ExtractionJob.objects.create(document=_doc())
         with patch("apps.pipeline.service.parse_document", side_effect=RuntimeError("boom")):

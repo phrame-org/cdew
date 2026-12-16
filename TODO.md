@@ -67,8 +67,8 @@ Secret Manager and Workload Identity Federation. See `docs/issues.md` Epic 1 (#4
 **Status:** deferred option · **Trigger:** Phase-1 metric — volume of scanned/image documents that
 markitdown can't extract (routed to the human-classification queue).
 
-v1 uses markitdown (text + char offsets, no bounding boxes) and flags text-less scans to a human
-(design §5, §9). When the flagged-scan volume justifies it, add a self-hosted, layout-aware VLM OCR
+Scans and images are now OCR'd at parse with Tesseract (design §5) and boxed by Tesseract in the review
+overlay (§9). If Tesseract's accuracy on real scans isn't enough, add a self-hosted, layout-aware VLM OCR
 engine — **Chandra OCR** (Datalab) or **DeepSeek-OCR** — evaluated on representative clinical docs:
 
 - Keeps PHI **in-perimeter** (no third-party OCR of PHI); VLM-based, so no separate fallback engine.

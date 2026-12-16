@@ -1,7 +1,10 @@
 import base64
 import io
+import shutil
+import unittest
 
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import SimpleTestCase, override_settings
 from rest_framework.test import APITestCase
 from rest_framework_simplejwt.tokens import RefreshToken
 
@@ -111,6 +114,32 @@ class DocumentUploadTests(APITestCase):
         assert r.status_code == 201
         assert r.json()["status"] == DocumentStatus.NEEDS_CLASSIFICATION
 
+    def test_scan_is_ocrd_with_a_span_per_page(self):
+        # G1: no text layer → OCR at parse; each page keeps its own char span.
+        scan = _PNG + b"FAKE-OCR:  Page one: Hemoglobin 9.1 g/dL \fPage two: Platelets 140 K/uL"
+        r = self._upload("scan.png", scan, "image/png")
+        assert r.status_code == 201, r.content
+        t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+        assert t["content"] == "Page one: Hemoglobin 9.1 g/dL\n\nPage two: Platelets 140 K/uL"
+        assert t["parser"] == "tesseract"
+        p1, p2 = t["pages"]
+        assert t["content"][p1["char_start"]:p1["char_end"]] == "Page one: Hemoglobin 9.1 g/dL"
+        assert t["content"][p2["char_start"]:p2["char_end"]] == "Page two: Platelets 140 K/uL"
+        assert p2["char_end"] == t["char_len"]
+
+    @override_settings(PARSE_OCR_ENABLED=False)
+    def test_scan_without_ocr_goes_to_the_queue(self):
+        r = self._upload("scan.png", _PNG + b"FAKE-OCR:Hemoglobin 9.1 g/dL low", "image/png")
+        assert r.json()["status"] == DocumentStatus.NEEDS_CLASSIFICATION
+        t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+        assert (t["parser"], t["content"]) == ("markitdown", "")
+
+    def test_text_document_is_never_ocrd(self):
+        # OCR is only the fallback for a PDF/image; a short text file stays short.
+        r = self._upload("n.txt", b"FAKE-OCR:Hemoglobin 9.1 g/dL low", "text/plain")
+        t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+        assert t["parser"] == "markitdown"
+
     def test_unsupported_type_rejected(self):
         r = self._upload("x.bin", b"\x00\x01\x02not a real document\x03", "application/octet-stream")
         assert r.status_code == 400
@@ -120,6 +149,25 @@ class DocumentUploadTests(APITestCase):
             self._upload("labs.txt", b"Hemoglobin 9.1 g/dL SECRETVALUE42", "text/plain")
         joined = "\n".join(cm.output)
         assert "SECRETVALUE42" not in joined
+
+
+@unittest.skipUnless(shutil.which("tesseract"), "tesseract binary not installed")
+class RealTesseractParseTests(SimpleTestCase):
+    """The real OCR boundary on a rendered image (runs where Tesseract exists)."""
+
+    @override_settings(PARSE_OCR_FN="")
+    def test_reads_a_rendered_line(self):
+        from PIL import Image, ImageDraw, ImageFont
+
+        from apps.documents.parsing import ocr_pages
+
+        image = Image.new("RGB", (1400, 200), "white")
+        ImageDraw.Draw(image).text((40, 60), "Hemoglobin 9.1 g/dL", fill="black",
+                                   font=ImageFont.load_default(size=64))
+        buf = io.BytesIO()
+        image.save(buf, format="PNG")
+        (page,) = ocr_pages(buf.getvalue(), "image/png")
+        assert "Hemoglobin" in page and "9.1" in page
 
 
 class SniffMimeUnitTests(APITestCase):

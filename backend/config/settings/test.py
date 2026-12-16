@@ -22,6 +22,8 @@ CLASSIFIER_SCORES_FN = "apps.prompts.testing.keyword_scores"
 EXTRACT_FACTS_FN = "apps.prompts.testing.canned_facts"
 # Document AI double — no Doc AI calls in CI (design §9, #66).
 GEOMETRY_OCR_FN = "apps.documents.geometry.testing.fake_ocr"
+# OCR-at-parse double — no Tesseract in CI; reads text planted after an OCR marker.
+PARSE_OCR_FN = "apps.documents.geometry.testing.fake_parse_ocr"
 
 # Pin pipeline toggles regardless of a dev `.env` so tests are hermetic: dispatch
 # inline, and — unlike the product default — don't auto-classify on upload, so
