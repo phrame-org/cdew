@@ -60,7 +60,9 @@ The test set's **Grounded** counts only facts located in the text, so on scans i
 | cytometry, immunohistochemistry | `marker_report` | 10, 17 |
 | consent, advance_directive | `consent_directive` | 18, 19 |
 
-On staging, an `office_visit` extractor authored before the seed keeps its own definition.
+A seeded extractor is skipped where its key already exists or an enabled extractor already covers its
+types, so on staging the office-visit extractor authored in the UI may stand in for `office_visit`. The
+scorecard records which extractor keys ran.
 
 ## Phase 0: tooling
 
