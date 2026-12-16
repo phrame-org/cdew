@@ -24,6 +24,8 @@ EXTRACT_FACTS_FN = "apps.prompts.testing.canned_facts"
 GEOMETRY_OCR_FN = "apps.documents.geometry.testing.fake_ocr"
 # OCR-at-parse double — no Tesseract in CI; reads text planted after an OCR marker.
 PARSE_OCR_FN = "apps.documents.geometry.testing.fake_parse_ocr"
+# Model-transcription double — no LLM in CI; reads text planted after FAKE-LLM:.
+PARSE_TRANSCRIBE_FN = "apps.documents.geometry.testing.fake_transcribe"
 
 # Pin pipeline toggles regardless of a dev `.env` so tests are hermetic: dispatch
 # inline, and — unlike the product default — don't auto-classify on upload, so

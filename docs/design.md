@@ -194,14 +194,26 @@ which is why it fits a multi-format pipeline. v1 relies on its **text + characte
 
 - **PDF / DOCX / XLSX / MD / txt:** direct markitdown conversion.
 - **Scanned PDF / image with no text layer:** markitdown yields little/no text, so parse falls back to
-  **Tesseract OCR** (the in-container engine §9 already uses) for every image and for a PDF whose text
-  layer is under `GEOMETRY_MIN_TEXT_CHARS` a page (a scan with only a stamp still counts as a scan). It
-  reads page by page (`PARSE_OCR_MAX_PAGES` cap, `PARSE_OCR_PAGE_TIMEOUT` per page), with a char span per page
-  in `DocumentText.pages` (`parser = "tesseract"`). The OCR text is what the classifier reads and what
-  provenance snippets resolve against; extraction still reads the original PDF/image. Only a document
-  still text-less after OCR (Tesseract missing, an unreadable image, `PARSE_OCR_ENABLED` off) goes to
-  the human-classification queue. A layout-aware VLM OCR (Chandra/DeepSeek) stays a future option in
-  [`TODO.md`](../TODO.md) if Tesseract's accuracy on real scans isn't enough.
+  OCR for every image and for a PDF whose text layer is under `GEOMETRY_MIN_TEXT_CHARS` a page (a scan
+  with only a stamp still counts as a scan). The engines in `PARSE_OCR_ENGINES` are tried in order; the
+  first that reads text wins:
+  1. **`model`** — the deployment's multimodal LLM (`LLM_PROVIDER`/`LLM_MODEL`, or
+     `PARSE_TRANSCRIBE_MODEL`) transcribes the original verbatim, one `<<<PAGE n>>>` section per page
+     (`prompts/agents.py: transcribe_pages`). `parser = "llm:<model>"`. The same model already reads the
+     original at extraction, so this adds no PHI egress. One call per scan; skipped for a PDF over
+     `PARSE_OCR_MAX_PAGES`; any failure falls through.
+  2. **`tesseract`** — local OCR (the in-container engine §9 also uses), page by page
+     (`PARSE_OCR_PAGE_TIMEOUT` per page). `parser = "tesseract"`. The fallback, and the engine in dev and
+     CI without a model.
+
+  Each page gets its own char span in `DocumentText.pages`. The OCR text is what the classifier reads and
+  what provenance snippets resolve against; extraction still reads the original PDF/image. Only a document
+  still text-less after OCR goes to the human-classification queue.
+
+  On the corpus's scanned twins, counting value-like numbers (a decimal point or three or more digits)
+  from the text-layer original: the model keeps 88.8% and Tesseract 67.2%. On the generated scans the
+  model is exact (100%, nothing invented); most of its extra numbers on the vendor reports are chart
+  labels the text layer lacks.
 - Output is cached and versioned (`DocumentText.parser`, `.version`); a parser bump re-parses
   explicitly.
 
