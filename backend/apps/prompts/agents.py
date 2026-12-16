@@ -7,6 +7,7 @@ configurable per environment (Vertex staging/prod, GLA dev). Tests pass a
 `TestModel`/`FunctionModel` as `model` to run hermetically.
 """
 import logging
+from types import SimpleNamespace
 
 from django.conf import settings
 from pydantic import BaseModel, Field
@@ -145,6 +146,71 @@ def classify_scores(version, text: str, *, model=None) -> list[TypeScore]:
     max_chars = (version.params or {}).get("max_chars", 8000)
     result = agent.run_sync(text[:max_chars] or "(empty document)")
     return list(result.output.scores)
+
+
+# ── Transcription: OCR at parse for scans and photos (design §5) ────────────
+
+TRANSCRIBE_PROMPT = """You transcribe scanned clinical documents into plain text, exactly as printed.
+
+Rules:
+- Copy every character as printed: numbers, decimal points, units, signs (<, >, <=, >=, +, -),
+  dates, IDs and spelling. Never correct, normalise, round, convert or complete anything.
+- Read in natural order: top to bottom; a table row by row, one row per line, cells separated by " | ".
+- Keep headings, labels, footnotes and small print. Skip pure decoration (logos, lines, shading).
+- Text you can't read: write [illegible]. Never guess a value.
+- Output only the transcription: no commentary, no Markdown fences.
+- Start each page with a line of its own: <<<PAGE n>>> (n = 1, 2, …)."""
+
+# Bump when TRANSCRIBE_PROMPT changes, so a re-parse is visibly a different transcription.
+TRANSCRIBE_VERSION = "1"
+_PAGE_MARK = r"^<<<PAGE\s+(\d+)>>>\s*$"
+_FENCE = r"^\s*```[\w-]*\s*$"
+
+
+class TranscriptTruncated(Exception):
+    """The model stopped at its token limit: the transcript is incomplete."""
+
+
+def split_pages(transcript: str) -> list[str]:
+    """Split a transcript on its ``<<<PAGE n>>>`` lines; no marks → one page.
+    Markdown fence lines (despite the prompt) are dropped."""
+    import re
+
+    transcript = re.sub(_FENCE, "", transcript or "", flags=re.MULTILINE)
+    parts = re.split(_PAGE_MARK, transcript, flags=re.MULTILINE)
+    if len(parts) == 1:
+        return [transcript.strip()] if transcript.strip() else []
+    pages = parts[2::2]  # [preamble, n, text, n, text, …]
+    return [p.strip() for p in pages]
+
+
+def transcription_model_name() -> str:
+    return resolve_model_name(SimpleNamespace(model=settings.PARSE_TRANSCRIBE_MODEL))
+
+
+def transcribe_pages(document: dict, *, model=None) -> list[str]:
+    """Transcribe a scanned PDF or an image (``{"data": bytes, "media_type": str}``)
+    with the deployment's multimodal model; one string per page. The prompt asks
+    for a verbatim transcription: a model that "fixes" values would be worse than
+    OCR that drops them."""
+    from pydantic_ai import Agent, BinaryContent
+
+    version = SimpleNamespace(model=settings.PARSE_TRANSCRIBE_MODEL,
+                              params={"max_tokens": settings.PARSE_TRANSCRIBE_MAX_TOKENS})
+    agent = Agent(
+        model or default_model(version),
+        output_type=str,
+        system_prompt=TRANSCRIBE_PROMPT,
+        model_settings={**_model_settings(version), "timeout": settings.PARSE_TRANSCRIBE_TIMEOUT},
+        retries=1,
+    )
+    result = agent.run_sync([
+        "Transcribe this document.",
+        BinaryContent(data=document["data"], media_type=document["media_type"]),
+    ])
+    if getattr(result.response, "finish_reason", None) == "length":
+        raise TranscriptTruncated()  # partial text would classify as if complete → let OCR run
+    return split_pages(result.output)
 
 
 # ── Extraction (design §8, §9) ──────────────────────────────────────────────

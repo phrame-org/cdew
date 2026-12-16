@@ -24,6 +24,17 @@ def fake_parse_ocr(content: bytes, mime_type: str) -> list[str]:
     return rest.decode("utf-8", "ignore").split("\f") if marker else []
 
 
+LLM_MARKER = b"FAKE-LLM:"
+
+
+def fake_transcribe(content: bytes, mime_type: str) -> list[str]:
+    """Model-transcription double: the text after ``FAKE-LLM:`` (up to any
+    ``FAKE-OCR:``), one page per form feed; nothing without the marker, so the
+    chain falls through to the Tesseract double."""
+    _, marker, rest = bytes(content).partition(LLM_MARKER)
+    return rest.partition(OCR_MARKER)[0].decode("utf-8", "ignore").split("\f") if marker else []
+
+
 def fake_ocr(content: bytes, mime_type: str) -> dict:
     text = content.decode("utf-8", "ignore") if isinstance(content, bytes | bytearray) else str(content)
     tokens = []

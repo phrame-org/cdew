@@ -4,11 +4,12 @@ markitdown converts PDF/DOCX/XLSX/image/HTML → Markdown text. v1 keeps text +
 character offsets (no bounding boxes).
 
 A PDF or image with no text layer (a scan, a phone photo) parses to nothing in
-markitdown, so it falls back to OCR (`ocr_pages`: Tesseract, the same in-container
-engine the review overlay uses). Its text is what the classifier reads and what
-provenance snippets resolve against; extraction still reads the original
-PDF/image. Only a document that is still text-less after OCR goes to the
-human-classification queue.
+markitdown, so it falls back to OCR: the engines in ``PARSE_OCR_ENGINES``, tried in
+order — ``model`` (`model_pages`: the deployment's multimodal LLM transcribes the
+original) then ``tesseract`` (`ocr_pages`: the in-container engine the review
+overlay also uses). Its text is what the classifier reads and what provenance
+snippets resolve against; extraction still reads the original PDF/image. Only a
+document that is still text-less after OCR goes to the human-classification queue.
 
 Runs inline for Phase 1; Phase 2 moves this into a Prefect task unchanged.
 """
@@ -28,6 +29,7 @@ PARSER = "markitdown"
 PARSER_VERSION = "1"
 OCR_PARSER = "tesseract"
 OCR_PARSER_VERSION = "1"
+MODEL_PARSER_PREFIX = "llm:"  # parser = "llm:<model>" for a model transcription
 # Below this many non-whitespace chars, treat the parse as empty (scanned/image).
 PARSE_MIN_CHARS = 16
 PAGE_SEPARATOR = "\n\n"
@@ -133,6 +135,64 @@ def ocr_pages(content: bytes, mime: str) -> list[str]:
     return pages
 
 
+def model_pages(content: bytes, mime: str) -> list[str]:
+    """Transcribe a scanned PDF or an image with the deployment's multimodal LLM
+    (``prompts.agents.transcribe_pages``); one string per page. ``[]`` on any
+    failure, or for a PDF over ``PARSE_OCR_MAX_PAGES``, so the next engine runs.
+    The model already reads these originals at extraction, so this sends nothing
+    new outside the PHI boundary. ``settings.PARSE_TRANSCRIBE_FN`` swaps the
+    boundary for a test double."""
+    path = getattr(settings, "PARSE_TRANSCRIBE_FN", "")
+    if path:
+        return import_string(path)(content, mime)
+    if mime == "application/pdf" and _pdf_page_count(content) > settings.PARSE_OCR_MAX_PAGES:
+        logger.info("parse: too many pages to transcribe; falling back")
+        return []
+    from apps.prompts.agents import transcribe_pages
+
+    try:
+        return transcribe_pages({"data": content, "media_type": mime})
+    except Exception as exc:
+        # Never log exception text — it can carry PHI. Safe category only.
+        logger.warning("parse: transcription failed err=%s", type(exc).__name__)
+        return []
+
+
+def _engine_version(parser: str) -> str:
+    """``DocumentText.version`` for an OCR parse: the transcription prompt's version
+    for a model transcription, the Tesseract pipeline's otherwise."""
+    if parser.startswith(MODEL_PARSER_PREFIX):
+        from apps.prompts.agents import TRANSCRIBE_VERSION
+
+        return TRANSCRIBE_VERSION
+    return OCR_PARSER_VERSION
+
+
+def _engine_name(engine: str) -> str:
+    if engine == "model":
+        from apps.prompts.agents import transcription_model_name
+
+        return f"{MODEL_PARSER_PREFIX}{transcription_model_name()}"[:64]
+    return OCR_PARSER
+
+
+ENGINES = {"model": model_pages, "tesseract": ocr_pages}
+
+
+def run_ocr(content: bytes, mime: str) -> tuple[str, list[str]]:
+    """Try ``settings.PARSE_OCR_ENGINES`` in order; return ``(parser, pages)`` from
+    the first that reads at least ``PARSE_MIN_CHARS``, or ``("", [])``."""
+    for engine in settings.PARSE_OCR_ENGINES:
+        fn = ENGINES.get(engine)
+        if fn is None:
+            continue
+        pages = fn(content, mime) or []
+        if sum(len(p.strip()) for p in pages) >= PARSE_MIN_CHARS:
+            return _engine_name(engine), pages
+        logger.info("parse: OCR engine %s read nothing; trying the next", engine)
+    return "", []
+
+
 def _join_pages(pages: list[str]) -> tuple[str, list[dict]]:
     """Join per-page text with blank lines; record each page's char span."""
     parts, spans, at = [], [], 0
@@ -159,10 +219,11 @@ def parse_document(doc) -> DocumentText:
     # be classified. For an image OCR is the only real content; for a PDF it wins
     # only when it read more than the text layer.
     if ok and _needs_ocr(text, data, doc.mime):
-        ocr_text, ocr_spans = _join_pages(ocr_pages(data, doc.mime))
+        engine, ocr = run_ocr(data, doc.mime)
+        ocr_text, ocr_spans = _join_pages(ocr)
         is_image = doc.mime.startswith("image/")
-        if len(ocr_text.strip()) >= PARSE_MIN_CHARS and (is_image or len(ocr_text) > len(text)):
-            text, pages, parser, version = ocr_text, ocr_spans, OCR_PARSER, OCR_PARSER_VERSION
+        if engine and len(ocr_text.strip()) >= PARSE_MIN_CHARS and (is_image or len(ocr_text) > len(text)):
+            text, pages, parser, version = ocr_text, ocr_spans, engine, _engine_version(engine)
     n = len(text)
 
     dt, _ = DocumentText.objects.update_or_create(

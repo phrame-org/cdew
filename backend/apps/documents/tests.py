@@ -167,6 +167,28 @@ class DocumentUploadTests(APITestCase):
         t = self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
         assert (t["parser"], t["content"]) == ("markitdown", body[0])
 
+    def _text(self, r):
+        return self.client.get(f"/api/v1/documents/{r.json()['id']}/text/").json()
+
+    def test_model_transcription_wins_over_tesseract(self):
+        scan = _PNG + b"FAKE-LLM:Hemoglobin 9.1 g/dL\fPlatelets 140 K/uL FAKE-OCR:Hem0globin 91 g/dL junk"
+        t = self._text(self._upload("scan.png", scan, "image/png"))
+        assert t["parser"] == "llm:gemini-2.5-flash"
+        assert t["content"] == "Hemoglobin 9.1 g/dL\n\nPlatelets 140 K/uL"
+        assert len(t["pages"]) == 2
+
+    @override_settings(PARSE_TRANSCRIBE_FN="")
+    def test_model_failure_falls_back_to_tesseract(self):
+        scan = _PNG + b"FAKE-OCR:Hemoglobin 9.1 g/dL low value"
+        with patch("apps.prompts.agents.transcribe_pages", side_effect=RuntimeError("quota")):
+            t = self._text(self._upload("scan.png", scan, "image/png"))
+        assert (t["parser"], t["content"]) == ("tesseract", "Hemoglobin 9.1 g/dL low value")
+
+    @override_settings(PARSE_OCR_ENGINES=["tesseract"])
+    def test_engine_order_is_configurable(self):
+        scan = _PNG + b"FAKE-LLM:Hemoglobin 9.1 g/dL model FAKE-OCR:Hemoglobin 9.1 g/dL tesseract"
+        assert self._text(self._upload("scan.png", scan, "image/png"))["parser"] == "tesseract"
+
     def test_unsupported_type_rejected(self):
         r = self._upload("x.bin", b"\x00\x01\x02not a real document\x03", "application/octet-stream")
         assert r.status_code == 400

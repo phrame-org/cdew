@@ -279,6 +279,14 @@ GEOMETRY_OCR_FN = env("GEOMETRY_OCR_FN", default="")
 # (bounds parse time on a long scan). PARSE_OCR_FN: dotted path to an
 # ocr(content, mime) -> list[str] double, replacing the Tesseract boundary.
 PARSE_OCR_ENABLED = env.bool("PARSE_OCR_ENABLED", default=True)
+# Engines tried in order; the first that reads text wins. "model": the deployment's
+# multimodal LLM transcribes the original (LLM_PROVIDER / LLM_MODEL, or
+# PARSE_TRANSCRIBE_MODEL); "tesseract": local OCR, the fallback.
+PARSE_OCR_ENGINES = env.list("PARSE_OCR_ENGINES", default=["model", "tesseract"])
+PARSE_TRANSCRIBE_MODEL = env("PARSE_TRANSCRIBE_MODEL", default="")
+PARSE_TRANSCRIBE_MAX_TOKENS = env.int("PARSE_TRANSCRIBE_MAX_TOKENS", default=32000)
+PARSE_TRANSCRIBE_TIMEOUT = env.int("PARSE_TRANSCRIBE_TIMEOUT", default=180)  # seconds, whole document
+PARSE_TRANSCRIBE_FN = env("PARSE_TRANSCRIBE_FN", default="")  # test double for the model engine
 PARSE_OCR_MAX_PAGES = env.int("PARSE_OCR_MAX_PAGES", default=30)
 PARSE_OCR_PAGE_TIMEOUT = env.int("PARSE_OCR_PAGE_TIMEOUT", default=60)  # seconds; a slower page reads as empty
 PARSE_OCR_FN = env("PARSE_OCR_FN", default="")
