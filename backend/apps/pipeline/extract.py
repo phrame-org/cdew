@@ -7,6 +7,7 @@ Object-typed extractors (alignment §4–§7, #96) emit tagged facts
 ``{object_type, data, provenance}``; each becomes a record with that
 ``object_type``. Legacy json_schema extractors emit ``{data, provenance}``.
 """
+import functools
 import logging
 import re
 from dataclasses import dataclass
@@ -92,9 +93,11 @@ def _document_binary(doc) -> dict | None:
 LOCATED = frozenset({"exact", "normalized", "offsets"})
 
 
-def _normalized(s: str) -> tuple[str, list[int]]:
+@functools.lru_cache(maxsize=8)
+def _normalized(s: str) -> tuple[str, tuple[int, ...]]:
     """``s`` with whitespace runs collapsed to one space and lower-cased, plus each
-    normalized char's index in ``s``."""
+    normalized char's index in ``s``. Cached: one extraction run resolves every
+    fact against the same document text."""
     out, where = [], []
     for i, ch in enumerate(s):
         if ch.isspace():
@@ -105,7 +108,7 @@ def _normalized(s: str) -> tuple[str, list[int]]:
         for low in ch.lower():
             out.append(low)
             where.append(i)
-    return "".join(out), where
+    return "".join(out), tuple(where)  # immutable: the result is cached and shared
 
 
 def _find_normalized(text: str, snippet: str) -> tuple[int, int] | None:
