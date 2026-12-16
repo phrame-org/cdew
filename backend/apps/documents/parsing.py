@@ -158,6 +158,16 @@ def model_pages(content: bytes, mime: str) -> list[str]:
         return []
 
 
+def _engine_version(parser: str) -> str:
+    """``DocumentText.version`` for an OCR parse: the transcription prompt's version
+    for a model transcription, the Tesseract pipeline's otherwise."""
+    if parser.startswith(MODEL_PARSER_PREFIX):
+        from apps.prompts.agents import TRANSCRIBE_VERSION
+
+        return TRANSCRIBE_VERSION
+    return OCR_PARSER_VERSION
+
+
 def _engine_name(engine: str) -> str:
     if engine == "model":
         from apps.prompts.agents import transcription_model_name
@@ -213,7 +223,7 @@ def parse_document(doc) -> DocumentText:
         ocr_text, ocr_spans = _join_pages(ocr)
         is_image = doc.mime.startswith("image/")
         if engine and len(ocr_text.strip()) >= PARSE_MIN_CHARS and (is_image or len(ocr_text) > len(text)):
-            text, pages, parser, version = ocr_text, ocr_spans, engine, OCR_PARSER_VERSION
+            text, pages, parser, version = ocr_text, ocr_spans, engine, _engine_version(engine)
     n = len(text)
 
     dt, _ = DocumentText.objects.update_or_create(

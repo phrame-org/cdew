@@ -161,16 +161,25 @@ Rules:
 - Output only the transcription: no commentary, no Markdown fences.
 - Start each page with a line of its own: <<<PAGE n>>> (n = 1, 2, …)."""
 
+# Bump when TRANSCRIBE_PROMPT changes, so a re-parse is visibly a different transcription.
+TRANSCRIBE_VERSION = "1"
 _PAGE_MARK = r"^<<<PAGE\s+(\d+)>>>\s*$"
+_FENCE = r"^\s*```[\w-]*\s*$"
+
+
+class TranscriptTruncated(Exception):
+    """The model stopped at its token limit: the transcript is incomplete."""
 
 
 def split_pages(transcript: str) -> list[str]:
-    """Split a transcript on its ``<<<PAGE n>>>`` lines; no marks → one page."""
+    """Split a transcript on its ``<<<PAGE n>>>`` lines; no marks → one page.
+    Markdown fence lines (despite the prompt) are dropped."""
     import re
 
-    parts = re.split(_PAGE_MARK, transcript or "", flags=re.MULTILINE)
+    transcript = re.sub(_FENCE, "", transcript or "", flags=re.MULTILINE)
+    parts = re.split(_PAGE_MARK, transcript, flags=re.MULTILINE)
     if len(parts) == 1:
-        return [transcript.strip()] if (transcript or "").strip() else []
+        return [transcript.strip()] if transcript.strip() else []
     pages = parts[2::2]  # [preamble, n, text, n, text, …]
     return [p.strip() for p in pages]
 
@@ -199,6 +208,8 @@ def transcribe_pages(document: dict, *, model=None) -> list[str]:
         "Transcribe this document.",
         BinaryContent(data=document["data"], media_type=document["media_type"]),
     ])
+    if getattr(result.response, "finish_reason", None) == "length":
+        raise TranscriptTruncated()  # partial text would classify as if complete → let OCR run
     return split_pages(result.output)
 
 
