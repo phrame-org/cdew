@@ -30,20 +30,35 @@ def _measurement(name, snippet, value=None, unit=None):
 class ResolveSpanTests(TestCase):
     def test_snippet_found_wins_over_bad_offsets(self):
         text = "abc Hemoglobin 9.1 g/dL xyz"
-        cs, ce, ok = resolve_span(text, {"snippet": "Hemoglobin 9.1 g/dL", "char_start": 999, "char_end": 1000})
-        assert ok and text[cs:ce] == "Hemoglobin 9.1 g/dL"
+        cs, ce, how = resolve_span(text, {"snippet": "Hemoglobin 9.1 g/dL", "char_start": 999, "char_end": 1000})
+        assert how == "exact" and text[cs:ce] == "Hemoglobin 9.1 g/dL"
+
+    def test_snippet_found_ignoring_whitespace_and_case(self):
+        # The model reads the image; the parsed text has its own line breaks and spacing.
+        text = "Results\nHEMOGLOBIN    9.1\n  g/dL  (L)"
+        cs, ce, how = resolve_span(text, {"snippet": "Hemoglobin 9.1 g/dL"}, multimodal=True)
+        assert how == "normalized" and text[cs:ce] == "HEMOGLOBIN    9.1\n  g/dL"
 
     def test_unresolvable_flags(self):
-        _, _, ok = resolve_span("hello world", {"snippet": "NOPE", "char_start": 40, "char_end": 50})
-        assert ok is False
+        assert resolve_span("hello world", {"snippet": "NOPE", "char_start": 40, "char_end": 50})[2] == "none"
 
-    def test_trust_snippet_grounds_when_not_in_flattened_text(self):
+    def test_offsets_ground_only_a_non_empty_span_of_text_input(self):
+        text = "Sodium 140 mmol/L"
+        assert resolve_span(text, {"snippet": "NOPE", "char_start": 0, "char_end": 6}) == (0, 6, "offsets")
+        # 0..0 is what the prompt asks for when offsets are unknown: not a location.
+        assert resolve_span(text, {"snippet": "NOPE", "char_start": 0, "char_end": 0})[2] == "none"
+        # The model read the PDF, not this text: its offsets don't index it.
+        assert resolve_span(text, {"snippet": "", "char_start": 0, "char_end": 6}, multimodal=True)[2] == "none"
+
+    def test_multimodal_snippet_not_in_text_grounds_as_image(self):
         # Multimodal extract (#84): the model read the original PDF, so a snippet
-        # absent from the flattened text still grounds the fact (bbox drives review).
-        cs, ce, ok = resolve_span("scrambled text", {"snippet": "Estradiol 120", "char_start": 0, "char_end": 0}, trust_snippet=True)
-        assert ok is True and (cs, ce) == (0, 0)
-        # Without trust, the same fact is unresolvable → flagged.
-        assert resolve_span("scrambled text", {"snippet": "Estradiol 120"}, trust_snippet=False)[2] is False
+        # absent from the flattened text still grounds the fact (bbox drives review),
+        # but it isn't located in the text.
+        cs, ce, how = resolve_span("scrambled text", {"snippet": "Estradiol 120", "char_start": 0, "char_end": 0},
+                                   multimodal=True)
+        assert (cs, ce, how) == (0, 0, "image")
+        # Text input: the same fact is unresolvable → flagged.
+        assert resolve_span("scrambled text", {"snippet": "Estradiol 120"})[2] == "none"
 
 
 class ExtractDocumentTests(TestCase):
