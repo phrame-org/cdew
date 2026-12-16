@@ -115,6 +115,23 @@ class RetryEndpointTests(APITestCase):
         stuck.refresh_from_db()
         assert (stuck.status, stuck.errors) == (JobStatus.FAILED, [{"code": "stalled"}])
 
+    def test_retry_repeats_the_same_kind_of_job_once_parsed(self):
+        from apps.documents.parsing import parse_document
+
+        doc = _doc()
+        parse_document(doc)
+        ExtractionJob.objects.create(document=doc, status=JobStatus.FAILED, classify_requested=True)
+        assert self._retry(doc).status_code == 202
+        assert doc.jobs.order_by("-created_at").first().classify_requested is True
+
+    def test_a_document_never_parsed_retries_the_full_pipeline(self):
+        doc = _doc()
+        self._job(doc, JobStatus.FAILED)
+        ExtractionJob.objects.filter(document=doc).update(classify_requested=True)
+        assert self._retry(doc).status_code == 202
+        latest = doc.jobs.order_by("-created_at").first()
+        assert latest.classify_requested is False and latest.status == JobStatus.COMPLETED
+
     def test_a_live_or_completed_job_is_not_retried(self):
         live, done = _doc(), _doc(patient="P2")
         self._job(live, JobStatus.RUNNING, minutes_ago=1)

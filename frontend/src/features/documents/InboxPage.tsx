@@ -438,7 +438,7 @@ export function InboxPage() {
                         variant="ghost"
                         size="sm"
                         className="h-8 text-muted-foreground"
-                        title="Run the pipeline again: parse, classify and extract"
+                        title="Run the failed or stalled job again"
                         disabled={retry.isPending}
                         onClick={() =>
                           retry.mutate(d.id, {

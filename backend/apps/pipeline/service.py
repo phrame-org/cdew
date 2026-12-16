@@ -188,16 +188,24 @@ def is_stalled(job: ExtractionJob) -> bool:
 
 
 def retry_document(doc, *, requested_by=None) -> ExtractionJob:
-    """Start a fresh pipeline job for a document whose latest job failed or
-    stalled (a stalled one is failed first, so only the new job is in flight).
-    The run is idempotent: parse, classify and extract replace their prior rows.
-    Raises ValueError when the latest job is still live or completed."""
+    """Run a document's failed or stalled latest job again (a stalled one is
+    failed first, so only the new job is in flight). The new job is the same kind
+    — "Classify now" or an ad-hoc extraction repeats as such — once the document
+    is parsed; before that it is a full pipeline run. Runs are idempotent: each
+    step replaces its prior rows. Raises ValueError when the latest job is live
+    or completed."""
     latest = doc.jobs.order_by("-created_at").first()
     if latest is not None and latest.status != JobStatus.FAILED and not is_stalled(latest):
         raise ValueError("not_retryable")
     if latest is not None and latest.status in IN_FLIGHT:
         _finish(latest, JobStatus.FAILED, errors=[{"code": "stalled"}])
-    job = ExtractionJob.objects.create(document=doc, requested_by=requested_by)
+    same_kind = latest is not None and hasattr(doc, "text")
+    job = ExtractionJob.objects.create(
+        document=doc,
+        requested_by=requested_by,
+        classify_requested=same_kind and latest.classify_requested,
+        ad_hoc_version=latest.ad_hoc_version if same_kind else None,
+    )
     logger.info("pipeline: retry doc=%s job=%s", doc.id, job.id)
     return job
 

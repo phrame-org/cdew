@@ -243,10 +243,11 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
 
     @action(detail=True, methods=["post"])
     def retry(self, request, pk=None):
-        """Retry (reviewer): run the whole pipeline again for a document whose
-        latest job failed or stalled (in flight but untouched for
-        PIPELINE_STALE_MINUTES — its thread died). A stalled job is failed first.
-        A verified document is refused (unverify first). Returns the new job (202)."""
+        """Retry (reviewer): run a document's failed or stalled latest job again
+        (stalled: in flight but untouched for PIPELINE_STALE_MINUTES — its thread
+        died; it is failed first). Same kind of job once parsed, else the full
+        pipeline (service.retry_document). A verified document is refused
+        (unverify first). Returns the new job (202)."""
         from apps.pipeline.serializers import ExtractionJobSerializer
         from apps.pipeline.service import retry_document
 
