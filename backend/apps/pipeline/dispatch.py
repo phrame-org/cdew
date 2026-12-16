@@ -80,6 +80,12 @@ def _run_dry_run_flow(job_id: int) -> None:
         dry_run_flow(job_id)
     except Exception:
         logger.warning("dryrun: flow thread crashed job=%s", job_id)
+        try:
+            from .dryrun import recover_crashed_dry_run
+
+            recover_crashed_dry_run(job_id)
+        except Exception:
+            logger.warning("dryrun: recovery failed job=%s", job_id)
 
 
 def _dispatch_dry_run_deployment(job_id: int) -> None:
@@ -113,6 +119,14 @@ def _run_geometry_flow(doc_id: int) -> None:
         geometry_flow(doc_id)
     except Exception:
         logger.warning("geometry: flow thread crashed doc=%s", doc_id)
+        # Never leave the row "pending" (the review polls it): run the Prefect-free
+        # path, which is idempotent and always ends ready / unavailable / failed.
+        try:
+            from apps.documents.geometry.service import execute_geometry
+
+            execute_geometry(doc_id)
+        except Exception:
+            logger.warning("geometry: recovery failed doc=%s", doc_id)
 
 
 def _dispatch_geometry_deployment(doc_id: int) -> None:

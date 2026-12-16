@@ -44,6 +44,36 @@ class CrashedFlowRecoveryTests(TestCase):
         job.refresh_from_db()
         assert (job.status, job.errors) == (JobStatus.FAILED, [{"code": "flow_crashed"}])
 
+    def test_a_dry_run_whose_flow_never_started_runs_without_prefect(self):
+        from apps.pipeline.dispatch import _run_dry_run_flow
+        from apps.pipeline.models import DryRunJob
+        from apps.prompts.models import PromptDefinition
+
+        lab = PromptDefinition.objects.get(key="lab_report")
+        job = DryRunJob.objects.create(version=lab.active_version)
+
+        def dry_run_flow(job_id):
+            raise RuntimeError("ephemeral Prefect API not ready")
+
+        with patch.dict(sys.modules, {"apps.pipeline.flows": SimpleNamespace(dry_run_flow=dry_run_flow)}):
+            _run_dry_run_flow(job.id)
+        job.refresh_from_db()
+        assert job.status == JobStatus.COMPLETED
+
+    def test_geometry_whose_flow_crashed_still_ends(self):
+        from apps.documents.models import DocumentGeometry, GeometryStatus
+        from apps.pipeline.dispatch import _run_geometry_flow
+
+        doc = _doc()
+        DocumentGeometry.objects.create(document=doc, status=GeometryStatus.PENDING)
+
+        def geometry_flow(doc_id):
+            raise RuntimeError("ephemeral Prefect API not ready")
+
+        with patch.dict(sys.modules, {"apps.pipeline.flows": SimpleNamespace(geometry_flow=geometry_flow)}):
+            _run_geometry_flow(doc.id)
+        assert DocumentGeometry.objects.get(document=doc).status != GeometryStatus.PENDING
+
     def test_a_finished_job_is_left_alone(self):
         job = ExtractionJob.objects.create(document=_doc(), status=JobStatus.COMPLETED)
         recover_crashed_flow(job.id)

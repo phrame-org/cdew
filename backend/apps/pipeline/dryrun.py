@@ -173,6 +173,21 @@ def execute_dry_run(job_id: int, *, runner=None):
     return _finish_dry_run(job, JobStatus.COMPLETED, summary=summarize(rows))
 
 
+def recover_crashed_dry_run(job_id: int):
+    """The dry-run flow wrapper raised (thread dispatch): a job that never started
+    runs here, Prefect-free; one that had started is failed — never left in flight
+    (mirrors service.recover_crashed_flow)."""
+    from .models import DryRunJob, JobStatus
+
+    job = DryRunJob.objects.filter(id=job_id).first()
+    if job is None or job.status not in (JobStatus.QUEUED, JobStatus.RUNNING):
+        return job
+    if job.status == JobStatus.QUEUED and not job.started_at:
+        logger.warning("dryrun: flow failed to start; running without Prefect job=%s", job.id)
+        return execute_dry_run(job.id)
+    return _finish_dry_run(job, JobStatus.FAILED, errors=[{"code": "flow_crashed"}])
+
+
 def _finish_dry_run(job, status, *, summary=None, errors=None):
     job.status = status
     job.finished_at = timezone.now()
