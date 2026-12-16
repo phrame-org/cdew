@@ -262,24 +262,22 @@ def extract_document(document_id: int):
 The taxonomy (classifier) and the extractors are a **registry** — but a DB-backed, admin-managed one
 (§8), not code files. A document type maps to one or more extractors, and an extractor may serve
 several types; schemas are FHIR/OMOP-shaped so the later commit step is a thin mapping.
-*Illustrative starter set, not a closed list.*
+Seeded extractors, one or more for every classifier type (migrations; authors can add, re-route or
+disable them in the UI):
 
-| Document type | Extractor(s) | v1 handling |
-|---------------|--------------|-------------|
-| Lab report | `lab_report` | Extract (LOINC coding deferred to commit phase) |
-| Genetics report (FISH / NGS / MRD) | `genetics_report` | Extract |
-| Bone marrow biopsy | `bone_marrow_biopsy` (+ reuses `genetics_report`) | Extract |
-| Office visit / progress note | `diagnoses`, `staging`, `medications_mentioned` | Extract |
-| Imaging report | `imaging_report` (SOP ordinal mappings) | Extract |
-| Flow cytometry / IHC | — | **Classify only → human (Doctor-in-the-Loop)** |
-| Other / unclassified | — | Human-classification queue |
+| Classifier type(s) | Extractor | Object types |
+|---|---|---|
+| `lab_results` | `lab_report` | measurement |
+| `fish`, `cytogenetics`, `gep`, `mrd`, `bone_marrow` | `genetics_report` | measurement |
+| `ngs` | `ngs_report` | genomic_variant, genomic_report, measurement |
+| `office_visit` | `office_visit` | condition, drug, procedure, observation, measurement (vitals) |
+| `full_medical_records` | `medical_records` | condition, drug, procedure, observation, measurement |
+| `imaging` | `imaging_report` | procedure (the study), observation (findings), measurement (lesions) |
+| `cytometry`, `immunohistochemistry` | `marker_report` | measurement (markers), condition (the stated diagnosis) |
+| `consent`, `advance_directive` | `consent_directive` | observation (decisions; a person by relationship, never by name) |
 
-Every extracted attribute additionally carries the `provenance` block (§9). Example schemas
-(`lab_report`, `genetics_report`, `imaging_report`, `oncology_office_visit`, `bone_marrow_biopsy`)
-are specified in the blueprint §6.1 and seed the initial versions here — the only v1 change is that
-`provenance` uses **char offsets, no bbox**.
-
-**Starter extractors for the first end-to-end slice:** `lab_report` + `genetics_report` (NGS/FISH).
+A document no type scores above threshold for goes to the human-classification queue. Every extracted
+attribute carries the `provenance` block (§9).
 
 ---
 

@@ -52,9 +52,14 @@ class ResolveTests(TestCase):
         for t in ("fish", "cytogenetics", "mrd", "gep", "bone_marrow"):
             assert [e.key for e in resolve_extractors([t])] == ["genetics_report"], t
         assert [e.key for e in resolve_extractors(["ngs"])] == ["ngs_report"]
-        # a taxonomy type with no extractor (human-route) resolves to nothing
-        assert resolve_extractors(["cytometry"]) == []
+        # the extractors seeded for the remaining types (0015, #32)
+        for t, key in (("office_visit", "office_visit"), ("full_medical_records", "medical_records"),
+                       ("imaging", "imaging_report"), ("cytometry", "marker_report"),
+                       ("immunohistochemistry", "marker_report"), ("consent", "consent_directive"),
+                       ("advance_directive", "consent_directive")):
+            assert [e.key for e in resolve_extractors([t])] == [key], t
         assert resolve_extractors(["lab_report"]) == []  # the old slug no longer routes
+        assert resolve_extractors(["not_a_type"]) == []
 
     def test_resolve_extractors_union_dedup(self):
         keys = {e.key for e in resolve_extractors(["lab_results", "fish", "mrd"])}

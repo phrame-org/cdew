@@ -25,7 +25,8 @@ class ExtractorDefinitionTests(APITestCase):
         self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(identity).access_token}")
 
     def create(self, **body):
-        data = {"kind": "extractor", "key": "office_visit", "name": "Office visit extractor",
+        # "visit_notes": an unseeded key ("office_visit" is seeded by 0015).
+        data = {"kind": "extractor", "key": "visit_notes", "name": "Visit notes extractor",
                 "triggers_on_types": ["office_visit"], "enabled": True, **body}
         return self.client.post(URL, data, format="json")
 
@@ -34,9 +35,9 @@ class ExtractorDefinitionTests(APITestCase):
         assert r.status_code == 201, r.content
         body = r.json()
         assert (body["kind"], body["key"], body["triggers_on_types"], body["unknown_triggers"]) == (
-            "extractor", "office_visit", ["office_visit"], [])
+            "extractor", "visit_notes", ["office_visit"], [])
         assert body["active_version"] is None  # nothing published yet → not routed until published
-        definition = PromptDefinition.objects.get(key="office_visit")
+        definition = PromptDefinition.objects.get(key="visit_notes")
         draft = definition.versions.get()
         assert (draft.version, draft.status, draft.object_types, draft.json_schema, draft.model) == (
             1, "draft", [], {}, "")  # object-typed; "" → the deployment's LLM_MODEL
@@ -47,7 +48,7 @@ class ExtractorDefinitionTests(APITestCase):
         self.client.patch(f"/api/v1/prompts/versions/{draft.id}/",
                           {"object_types": ["condition", "drug"]}, format="json")
         assert self.client.post(f"/api/v1/prompts/versions/{draft.id}/publish/").status_code == 200
-        assert "office_visit" in {d.key for d in resolve_extractors(["office_visit"]) if d.active_version_id}
+        assert "visit_notes" in {d.key for d in resolve_extractors(["office_visit"]) if d.active_version_id}
 
     def test_key_rules(self):
         assert self.create(key="Office Visit").status_code == 400
@@ -93,7 +94,7 @@ class ExtractorDefinitionTests(APITestCase):
                               format="json")
         assert r.status_code == 200, r.content
         assert (r.json()["name"], r.json()["description"], r.json()["key"]) == (
-            "Visit notes", "Progress notes.", "office_visit")
+            "Visit notes", "Progress notes.", "visit_notes")
 
     def test_deleting_an_unused_extractor_removes_its_versions_and_test_set(self):
         from apps.prompts.models import PromptTestSample, PromptVersion
