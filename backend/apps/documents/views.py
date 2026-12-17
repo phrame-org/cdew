@@ -332,7 +332,7 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
         """The original as an HTML page for the Document view, for the types a
         browser can't show itself (DOCX, XLSX, Markdown, text). Returned as JSON;
         the SPA renders it in a script-less sandboxed iframe (preview.py)."""
-        from .preview import render_preview, supports
+        from .preview import PreviewTooLarge, render_preview, supports
 
         doc = self.get_object()
         if not supports(doc.mime):
@@ -343,6 +343,9 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
         try:
             with doc.file.open("rb") as f:
                 page = render_preview(f.read(), doc.mime)
+        except PreviewTooLarge:
+            return Response({"detail": "The file is too large to preview.", "code": "too_large"},
+                            status=status.HTTP_422_UNPROCESSABLE_ENTITY)
         except Exception:
             logger.warning("preview: render failed doc=%s", doc.id)  # safe code only, never PHI
             return Response({"detail": "The file couldn't be previewed.", "code": "preview_failed"},

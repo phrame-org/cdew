@@ -10,8 +10,9 @@ django-storages[s3,google]==1.14.4   # GCS preferred, S3 fallback (PHI: private 
 
 # ── Document parsing (Phase 1) ──
 markitdown==0.0.1a3                   # PDF/DOCX/XLSX/image/HTML → Markdown text
-                                      # (brings mammoth + openpyxl, also used by the DOCX/XLSX preview)
-markdown-it-py>=3,<5                  # Markdown preview of an original (documents/preview.py)
+mammoth>=1.6,<2                       # DOCX preview of an original (documents/preview.py)
+openpyxl>=3.1,<4                      # XLSX preview of an original
+markdown-it-py>=3,<5                  # Markdown preview of an original
 google-cloud-documentai>=2.24,<4      # geometry OCR (token bboxes + page images) for review overlay (#66)
 
 # ── Orchestration (Phase 2) ──

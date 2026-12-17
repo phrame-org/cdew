@@ -7,10 +7,14 @@ import { cn } from "@/lib/utils";
 
 import { useDocumentPreview } from "./api";
 
+type FileUrl = { url: string | null; failed: boolean };
+
 /** Authed blob URL for the original document; fetched only when `enabled`,
- * revoked on unmount (the JWT isn't a cookie, so a plain `src` URL can't load it). */
-function useDocumentFileUrl(id: number | null, enabled = true): string | null {
-  const [url, setUrl] = useState<string | null>(null);
+ * revoked on unmount (the JWT isn't a cookie, so a plain `src` URL can't load it).
+ * The result is tagged with its document id, so switching documents never shows
+ * the previous one's (revoked) URL. */
+function useDocumentFileUrl(id: number | null, enabled = true): FileUrl {
+  const [state, setState] = useState<{ id: number; url: string | null; failed: boolean } | null>(null);
   useEffect(() => {
     if (!enabled || id == null) return;
     let obj: string | null = null;
@@ -20,16 +24,18 @@ function useDocumentFileUrl(id: number | null, enabled = true): string | null {
       .then((r) => {
         if (!cancelled) {
           obj = URL.createObjectURL(r.data as Blob);
-          setUrl(obj);
+          setState({ id, url: obj, failed: false });
         }
       })
-      .catch(() => {});
+      .catch(() => {
+        if (!cancelled) setState({ id, url: null, failed: true });
+      });
     return () => {
       cancelled = true;
       if (obj) URL.revokeObjectURL(obj);
     };
   }, [id, enabled]);
-  return url;
+  return state && state.id === id ? { url: state.url, failed: state.failed } : { url: null, failed: false };
 }
 
 const isNative = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
@@ -50,18 +56,21 @@ export function OriginalDocument({
   const native = isNative(mime);
   const preview = useDocumentPreview(docId, !native);
   // The raw file only when it's shown, or linked to because the preview failed.
-  const url = useDocumentFileUrl(docId, native || preview.isError);
+  const file = useDocumentFileUrl(docId, native || preview.isError);
+  const url = file.url;
   const { resolvedTheme } = useTheme();
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const imageFailed = url != null && failedUrl === url;
 
   if (!native) {
     if (preview.data) {
-      // sandbox="" — no scripts, no same-origin access, no navigation: the
-      // page is built from the uploaded file, so it must not run as the app.
+      // sandbox="" — no scripts, no same-origin access, no popups. The page is
+      // built from the uploaded file, so it must not run as the app; its own CSP
+      // blocks remote loads and its links target a (blocked) new window.
       return (
         <iframe
           sandbox=""
+          referrerPolicy="no-referrer"
           srcDoc={preview.data.html}
           title="Original document"
           // The page's `color-scheme: light dark` follows the frame's scheme,
@@ -72,6 +81,9 @@ export function OriginalDocument({
       );
     }
     if (preview.isPending) return <Skeleton className={cn("w-full", className)} />;
+  }
+  if (file.failed) {
+    return <Notice>The original couldn’t be loaded — read its parsed text instead.</Notice>;
   }
   if (!url) return <Skeleton className={cn("w-full", className)} />;
   if (mime === "application/pdf") {
@@ -87,13 +99,22 @@ export function OriginalDocument({
       />
     );
   }
+  const reason = imageFailed
+    ? `This browser can’t display ${mime}.`
+    : preview.isError
+      ? "This file couldn’t be previewed."
+      : `No inline preview for ${mime || "this file type"}.`;
   return (
-    <div className="rounded-md border p-6 text-center text-sm text-muted-foreground">
-      {imageFailed ? "This browser can’t display" : "No inline preview for"} {mime || "this file type"}.{" "}
+    <Notice>
+      {reason}{" "}
       <a href={url} target="_blank" rel="noreferrer" className="text-primary hover:underline">
         Open in a new tab
       </a>
       , or read its parsed text.
-    </div>
+    </Notice>
   );
+}
+
+function Notice({ children }: { children: React.ReactNode }) {
+  return <div className="rounded-md border p-6 text-center text-sm text-muted-foreground">{children}</div>;
 }
