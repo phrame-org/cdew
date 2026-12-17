@@ -327,6 +327,31 @@ class DocumentViewSet(mixins.DestroyModelMixin, viewsets.ReadOnlyModelViewSet):
         resp["Content-Disposition"] = f'inline; filename="{doc.original_filename or f"doc-{doc.id}"}"'
         return resp
 
+    @action(detail=True, methods=["get"])
+    def preview(self, request, pk=None):
+        """The original as an HTML page for the Document view, for the types a
+        browser can't show itself (DOCX, XLSX, Markdown, text). Returned as JSON;
+        the SPA renders it in a script-less sandboxed iframe (preview.py)."""
+        from .preview import PreviewTooLarge, render_preview, supports
+
+        doc = self.get_object()
+        if not supports(doc.mime):
+            return Response({"detail": "No preview for this type.", "code": "unsupported"},
+                            status=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE)
+        if not doc.file:
+            return Response({"detail": "no original file."}, status=status.HTTP_404_NOT_FOUND)
+        try:
+            with doc.file.open("rb") as f:
+                page = render_preview(f.read(), doc.mime)
+        except PreviewTooLarge:
+            return Response({"detail": "The file is too large to preview.", "code": "too_large"},
+                            status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+        except Exception:
+            logger.warning("preview: render failed doc=%s", doc.id)  # safe code only, never PHI
+            return Response({"detail": "The file couldn't be previewed.", "code": "preview_failed"},
+                            status=status.HTTP_422_UNPROCESSABLE_ENTITY)
+        return Response({"mime": doc.mime, "html": page})
+
     @action(detail=True, methods=["post"])
     def verify(self, request, pk=None):
         """Mark a document verified (design §6). Gated: every fact must be resolved
