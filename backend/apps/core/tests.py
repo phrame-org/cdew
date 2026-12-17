@@ -46,3 +46,54 @@ class SafeErrorTests(SimpleTestCase):
         assert safe_error(ModelHTTPError(429, "m", body)) == (
             "ModelHTTPError status=429 type=RESOURCE_EXHAUSTED reason=quota"
         )
+
+    def test_a_trailing_newline_is_not_a_token(self):
+        from pydantic_ai.exceptions import ModelHTTPError
+
+        from apps.core.logsafe import safe_error
+
+        out = safe_error(ModelHTTPError(429, "m", {"error": {"type": "rate_limit_error\nFAKE LINE"}}))
+        assert out == "ModelHTTPError status=429" and "\n" not in out
+        out = safe_error(ModelHTTPError(429, "m", {"error": {"type": "rate_limit_error\n"}}))
+        assert out == "ModelHTTPError status=429"
+
+    def test_an_invalid_type_falls_back_to_status(self):
+        from pydantic_ai.exceptions import ModelHTTPError
+
+        from apps.core.logsafe import safe_error
+
+        body = {"error": {"type": "Bad Type", "status": "RESOURCE_EXHAUSTED"}}
+        assert safe_error(ModelHTTPError(429, "m", body)) == "ModelHTTPError status=429 type=RESOURCE_EXHAUSTED"
+
+    def test_a_bare_openai_style_body(self):
+        from pydantic_ai.exceptions import ModelHTTPError
+
+        from apps.core.logsafe import safe_error
+
+        body = {"type": "insufficient_quota", "message": "You exceeded your current quota"}
+        assert safe_error(ModelHTTPError(429, "m", body)) == (
+            "ModelHTTPError status=429 type=insufficient_quota reason=quota"
+        )
+
+    def test_a_google_api_core_style_code(self):
+        from apps.core.logsafe import safe_error
+
+        class ResourceExhausted(Exception):
+            code = 429
+
+        assert safe_error(ResourceExhausted()) == "ResourceExhausted status=429"
+
+        class NotHttp(Exception):
+            code = "E42"
+
+        assert safe_error(NotHttp()) == "NotHttp"
+
+    def test_is_permanent(self):
+        from pydantic_ai.exceptions import ModelHTTPError
+
+        from apps.core.logsafe import is_permanent
+
+        assert [is_permanent(ModelHTTPError(s, "m")) for s in (400, 401, 403, 404, 408, 429, 500, 529)] == [
+            True, True, True, True, False, False, False, False,
+        ]
+        assert not is_permanent(ValueError("x"))

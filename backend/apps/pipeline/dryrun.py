@@ -11,6 +11,8 @@ from collections import Counter
 
 from django.utils import timezone
 
+from apps.core.logsafe import safe_error
+
 from .classify import _scores_fn, apply_taxonomy
 from .extract import LOCATED, _document_binary, _facts_fn, resolve_span
 
@@ -165,9 +167,9 @@ def execute_dry_run(job_id: int, *, runner=None):
         if job.sample_ids:
             qs = qs.filter(id__in=job.sample_ids)
         rows = runner.run(version, list(qs))
-    except Exception:
-        # Never log exception text — it can carry PHI. Safe code only.
-        logger.warning("dryrun: crashed job=%s", job_id)
+    except Exception as exc:
+        # Never log exception text — it can carry PHI. Class/status only (core.logsafe).
+        logger.warning("dryrun: crashed job=%s err=%s", job_id, safe_error(exc))
         return _finish_dry_run(job, JobStatus.FAILED, errors=[{"code": "dry_run_error"}])
 
     return _finish_dry_run(job, JobStatus.COMPLETED, summary=summarize(rows))

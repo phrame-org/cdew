@@ -12,6 +12,7 @@ import logging
 from django.conf import settings
 from django.utils import timezone
 
+from apps.core.logsafe import safe_error
 from apps.documents.models import DocumentStatus
 from apps.documents.parsing import parse_document
 
@@ -67,9 +68,9 @@ def execute_pipeline(job_id: int, *, runner=None) -> ExtractionJob:
     try:
         parse_document(doc)
         doc.refresh_from_db()
-    except Exception:
-        # Never log exception text — it can carry PHI. Safe code only.
-        logger.warning("pipeline: parse crashed job=%s", job.id)
+    except Exception as exc:
+        # Never log exception text — it can carry PHI. Class/status only (core.logsafe).
+        logger.warning("pipeline: parse crashed job=%s err=%s", job.id, safe_error(exc))
         return _finish(job, JobStatus.FAILED, errors=[{"code": "pipeline_error"}])
 
     if doc.status == DocumentStatus.PARSE_FAILED:
@@ -111,8 +112,8 @@ def _classify_and_extract(job: ExtractionJob, doc, runner) -> ExtractionJob:
     try:
         routed_types = runner.classify(doc)
         doc.refresh_from_db()
-    except Exception:
-        logger.warning("pipeline: classify crashed job=%s", job.id)
+    except Exception as exc:
+        logger.warning("pipeline: classify crashed job=%s err=%s", job.id, safe_error(exc))
         return _finish(job, JobStatus.FAILED, errors=[{"code": "classify_error"}])
 
     # Routed → extract each matching extractor (design §3.4). Unclassified docs
@@ -128,8 +129,8 @@ def _classify_and_extract(job: ExtractionJob, doc, runner) -> ExtractionJob:
 
         try:
             runner.extract(ExtractionContext(document=doc, routed_types=tuple(routed_types)))
-        except Exception:
-            logger.warning("pipeline: extract crashed job=%s", job.id)
+        except Exception as exc:
+            logger.warning("pipeline: extract crashed job=%s err=%s", job.id, safe_error(exc))
             return _finish(job, JobStatus.FAILED, errors=[{"code": "extract_error"}])
 
     return _finish(job, JobStatus.COMPLETED)
@@ -155,8 +156,8 @@ def _execute_ad_hoc(job: ExtractionJob, doc, runner) -> ExtractionJob:
     version = PromptVersion.objects.select_related("definition").get(id=job.ad_hoc_version_id)
     try:
         runner.extract_version(ExtractionContext(document=doc), version)
-    except Exception:
-        logger.warning("pipeline: ad-hoc extract crashed job=%s", job.id)  # safe code only, never PHI
+    except Exception as exc:
+        logger.warning("pipeline: ad-hoc extract crashed job=%s err=%s", job.id, safe_error(exc))  # never PHI
         return _finish(job, JobStatus.FAILED, errors=[{"code": "extract_error"}])
     return _finish(job, JobStatus.COMPLETED)
 

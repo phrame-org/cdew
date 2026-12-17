@@ -7,16 +7,17 @@ created via ``make prefect-concurrency`` from ``PREFECT_GEMINI_CONCURRENCY``).
 
 Errors are sanitised to a safe code and re-raised **without the original chain**
 (``from None``) so no PHI — exception text or model output — reaches Prefect's
-logs (design §13). Retries still fire (Prefect retries on any exception); after
-they're exhausted the failure propagates to ``service.execute_pipeline``, which
-records a safe error code on the job.
+logs (design §13). Retries fire on any failure except a provider 4xx a retry
+won't fix (``PermanentTaskError``: a spent credit balance, a bad key); after
+that the failure propagates to ``service.execute_pipeline``, which records a
+safe error code on the job.
 """
 import logging
 
 from django.conf import settings
 from prefect import task
 
-from apps.core.logsafe import safe_error
+from apps.core.logsafe import is_permanent, safe_error
 
 logger = logging.getLogger("apps.pipeline")
 
@@ -25,7 +26,29 @@ _RETRIES = getattr(settings, "PREFECT_TASK_RETRIES", 2)
 _RETRY_DELAY = getattr(settings, "PREFECT_TASK_RETRY_DELAY_SECONDS", 10)
 
 
-@task(name="classify", tags={GEMINI_TAG}, retries=_RETRIES, retry_delay_seconds=_RETRY_DELAY)
+class PermanentTaskError(RuntimeError):
+    """A sanitised failure a retry won't fix (a provider 4xx such as a spent
+    credit balance or a bad key) — ends the task without its retries."""
+
+
+def _sanitised(code: str, exc: BaseException) -> RuntimeError:
+    """The safe-code error to raise (``from None``) in place of ``exc``."""
+    return PermanentTaskError(code) if is_permanent(exc) else RuntimeError(code)
+
+
+def _retry_unless_permanent(task, task_run, state) -> bool:
+    """Prefect ``retry_condition_fn``: retry anything but a PermanentTaskError."""
+    try:
+        exc = state.result(raise_on_failure=False)
+    except Exception:
+        return True
+    return not isinstance(exc, PermanentTaskError)
+
+
+_RETRY = {"retries": _RETRIES, "retry_delay_seconds": _RETRY_DELAY, "retry_condition_fn": _retry_unless_permanent}
+
+
+@task(name="classify", tags={GEMINI_TAG}, **_RETRY)
 def classify_task(doc_id: int) -> list[str]:
     from apps.documents.models import SourceDocument
 
@@ -38,10 +61,10 @@ def classify_task(doc_id: int) -> list[str]:
         # Log the class (+ a provider's HTTP status/type) only — never the
         # message/chain, which can carry PHI (core.logsafe).
         logger.warning("task: classify failed doc=%s err=%s", doc_id, safe_error(exc))
-        raise RuntimeError("classify_failed") from None
+        raise _sanitised("classify_failed", exc) from None
 
 
-@task(name="extract-one", tags={GEMINI_TAG}, retries=_RETRIES, retry_delay_seconds=_RETRY_DELAY)
+@task(name="extract-one", tags={GEMINI_TAG}, **_RETRY)
 def extract_one_task(doc_id: int, definition_id: int, version_id: int | None = None) -> int:
     """Run one extractor: its active version, or a pinned ``version_id`` (ad-hoc, #114)."""
     from apps.documents.models import SourceDocument
@@ -60,10 +83,10 @@ def extract_one_task(doc_id: int, definition_id: int, version_id: int | None = N
         return len(run_extractor(ExtractionContext(document=doc), definition, version))
     except Exception as exc:
         logger.warning("task: extract failed doc=%s def=%s err=%s", doc_id, definition_id, safe_error(exc))
-        raise RuntimeError("extract_failed") from None
+        raise _sanitised("extract_failed", exc) from None
 
 
-@task(name="dry-run-sample", tags={GEMINI_TAG}, retries=_RETRIES, retry_delay_seconds=_RETRY_DELAY)
+@task(name="dry-run-sample", tags={GEMINI_TAG}, **_RETRY)
 def dry_run_one_task(version_id: int, sample_id: int) -> dict:
     from apps.prompts.models import PromptTestSample, PromptVersion
 
@@ -75,7 +98,7 @@ def dry_run_one_task(version_id: int, sample_id: int) -> dict:
         return dry_run_sample(version, sample)
     except Exception as exc:
         logger.warning("task: dry-run failed sample=%s err=%s", sample_id, safe_error(exc))
-        raise RuntimeError("dry_run_failed") from None
+        raise _sanitised("dry_run_failed", exc) from None
 
 
 class PrefectRunner:
@@ -106,7 +129,7 @@ class DryRunPrefectRunner:
         return [f.result() for f in futures]
 
 
-@task(name="geometry", tags={"geometry"}, retries=_RETRIES, retry_delay_seconds=_RETRY_DELAY)
+@task(name="geometry", tags={"geometry"}, **_RETRY)
 def geometry_task(doc_id: int) -> dict:
     """The geometry engine chain (PDF text layer → Tesseract → Document AI) for one
     document; ``{engine: None}`` when no engine applies (not retried)."""
@@ -117,8 +140,8 @@ def geometry_task(doc_id: int) -> dict:
     try:
         return compute_for(SourceDocument.objects.get(id=doc_id))
     except Exception as exc:
-        logger.warning("task: geometry failed doc=%s err=%s", doc_id, type(exc).__name__)
-        raise RuntimeError("geometry_failed") from None
+        logger.warning("task: geometry failed doc=%s err=%s", doc_id, safe_error(exc))
+        raise _sanitised("geometry_failed", exc) from None
 
 
 class GeometryPrefectRunner:
