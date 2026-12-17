@@ -6,8 +6,12 @@ import { type ExtractionRecord, useDocumentPreview } from "@/features/documents/
 import { OriginalDocument } from "@/features/documents/OriginalDocument";
 import { cn } from "@/lib/utils";
 
-import { type Box, indexPage, locateFact, textPrefix } from "./locate";
+import { type Box, boxesFor, findFact, type Hit, indexPage, type PageIndex, textPrefix } from "./locate";
 
+/** Which facts the overlay looked for, and which it found on the page. */
+export type Located = { tried: Set<number>; found: Set<number> };
+
+type Loaded = { doc: Document; index: PageIndex | null };
 type Layout = { width: number; height: number; boxes: Map<number, Box[]> };
 
 /** The document view for a type without page geometry (DOCX, XLSX, Markdown,
@@ -16,9 +20,10 @@ type Layout = { width: number; height: number; boxes: Map<number, Box[]> };
  *
  * The frame is sized to its whole page so it never scrolls itself: this panel
  * scrolls, and the boxes drawn over the frame stay aligned with it. Reading the
- * page's layout needs `allow-same-origin`; scripts stay off (no `allow-scripts`,
- * and the page's own CSP), so nothing in the uploaded file ever runs. Mount with
- * `key={docId}`. */
+ * page's layout needs `allow-same-origin`, which makes the page same-origin with
+ * the app — so it must never also get `allow-scripts`: scripts stay off by the
+ * sandbox and by the page's own CSP, and nothing in the uploaded file runs.
+ * Mount with `key={docId}`. */
 export function PreviewOverlay({
   docId,
   mime,
@@ -34,66 +39,97 @@ export function PreviewOverlay({
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
-  onLocated: (ids: Set<number>) => void;
+  onLocated: (located: Located | null) => void; // null: no answer (not shown, too large)
 }) {
   const preview = useDocumentPreview(docId);
   const { resolvedTheme } = useTheme();
   const scrollRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const [loaded, setLoaded] = useState(false);
+  // Set on every frame load (a new object each time), so a reloaded or remounted
+  // frame is re-indexed and re-measured.
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const prefix = useMemo(() => textPrefix(content), [content]);
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
 
+  const onLoad = () => {
+    const doc = frameRef.current?.contentDocument;
+    if (!doc?.body) return;
+    doc.documentElement.style.overflow = "hidden"; // no scrollbars of its own while sized
+    setLoaded({ doc, index: indexPage(doc) });
+  };
+
+  // Where each fact's text is — layout-independent, so a resize doesn't redo it.
+  const hits = useMemo(() => {
+    const out = new Map<number, Hit>();
+    if (!loaded?.index) return out;
+    for (const f of facts) {
+      const hit = findFact(loaded.index, content, prefix, f.provenance);
+      if (hit) out.set(f.id, hit);
+    }
+    return out;
+  }, [loaded, facts, content, prefix]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    onLocatedRef.current(
+      loaded.index ? { tried: new Set(facts.map((f) => f.id)), found: new Set(hits.keys()) } : null,
+    );
+  }, [loaded, hits, facts]);
+  useEffect(() => () => onLocatedRef.current(null), []); // unmounted: no answer
+  useEffect(() => {
+    if (preview.isError) onLocatedRef.current(null); // fell back to the plain original
+  }, [preview.isError]);
+
   const measure = useCallback(() => {
     const frame = frameRef.current;
     const panel = scrollRef.current;
-    const doc = frame?.contentDocument;
-    if (!frame || !panel || !doc?.body) return;
-    doc.documentElement.style.overflow = "hidden"; // no scrollbars of its own while sized
+    if (!frame || !panel || !loaded || frame.contentDocument !== loaded.doc) return;
+    const root = loaded.doc.documentElement;
     frame.style.width = `${panel.clientWidth}px`;
     frame.style.height = "1px";
-    const width = Math.max(panel.clientWidth, doc.documentElement.scrollWidth); // a wide sheet
+    const width = Math.max(panel.clientWidth, root.scrollWidth); // a wide sheet
     frame.style.width = `${width}px`;
-    const height = doc.documentElement.scrollHeight;
+    const height = root.scrollHeight;
     frame.style.height = `${height}px`;
-    const page = indexPage(doc);
     const boxes = new Map<number, Box[]>();
-    for (const f of facts) {
-      const b = locateFact(doc, page, content, prefix, f.provenance);
-      if (b) boxes.set(f.id, b);
-    }
+    if (loaded.index) for (const [id, hit] of hits) boxes.set(id, boxesFor(loaded.doc, loaded.index, hit));
     setLayout({ width, height, boxes });
-    onLocatedRef.current(new Set(boxes.keys()));
-  }, [facts, content, prefix]);
+  }, [loaded, hits]);
 
-  useEffect(() => {
-    if (loaded) measure();
-  }, [loaded, measure]);
+  useEffect(() => measure(), [measure]);
 
-  // Re-measure when the panel's width changes (the page reflows).
+  // Re-measure when the panel's width changes (the page reflows) — debounced, so
+  // dragging a splitter doesn't re-measure on every frame.
   const measureRef = useRef(measure);
   measureRef.current = measure;
   useEffect(() => {
     const panel = scrollRef.current;
     if (!panel || !loaded) return;
     let width = panel.clientWidth;
+    let timer: ReturnType<typeof setTimeout> | undefined;
     const ro = new ResizeObserver(() => {
-      if (panel.clientWidth !== width) {
-        width = panel.clientWidth;
-        measureRef.current();
-      }
+      if (panel.clientWidth === width) return;
+      width = panel.clientWidth;
+      clearTimeout(timer);
+      timer = setTimeout(() => measureRef.current(), 150);
     });
     ro.observe(panel);
-    return () => ro.disconnect();
+    return () => {
+      clearTimeout(timer);
+      ro.disconnect();
+    };
   }, [loaded]);
 
-  // Scroll the selected fact's boxes into view.
+  // Scroll to a fact when it's selected (or once its boxes first appear) — not
+  // on every re-measure, so a resize or a refetch never pulls the panel back.
+  const scrolledFor = useRef<number | null>(null);
   const activeBoxes = active ? layout?.boxes.get(active.id) : undefined;
   useEffect(() => {
     const panel = scrollRef.current;
-    if (!panel || !activeBoxes?.length) return;
+    if (!active || !panel || !activeBoxes?.length || scrolledFor.current === active.id) return;
+    scrolledFor.current = active.id;
     const top = Math.min(...activeBoxes.map((b) => b[1]));
     const bottom = Math.max(...activeBoxes.map((b) => b[1] + b[3]));
     const left = Math.min(...activeBoxes.map((b) => b[0]));
@@ -104,46 +140,56 @@ export function PreviewOverlay({
       left: inViewX ? panel.scrollLeft : left - 24,
       behavior: "smooth",
     });
-  }, [active?.id, activeBoxes]);
+  }, [active, activeBoxes]);
+  useEffect(() => {
+    if (active?.id !== scrolledFor.current) scrolledFor.current = null;
+  }, [active?.id]);
 
   if (preview.isError) return <OriginalDocument docId={docId} mime={mime} className="min-h-[60vh] flex-1" />;
   if (!preview.data) return <Skeleton className="min-h-[60vh] w-full flex-1" />;
   return (
-    <div ref={scrollRef} className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background">
-      <div className="relative" style={layout ? { width: layout.width, height: layout.height } : undefined}>
-        <iframe
-          ref={frameRef}
-          sandbox="allow-same-origin"
-          referrerPolicy="no-referrer"
-          srcDoc={preview.data.html}
-          title="Original document"
-          onLoad={() => setLoaded(true)}
-          // The page's `color-scheme: light dark` follows the frame's scheme.
-          style={{
-            colorScheme: resolvedTheme === "dark" ? "dark" : "light",
-            width: layout?.width ?? "100%",
-            height: layout?.height ?? "60vh",
-          }}
-          className="block border-0"
-        />
-        {layout &&
-          facts.flatMap((f) => {
-            const isActive = active?.id === f.id;
-            const pad = isActive ? 3 : 1; // the selected box grows a little so it doesn't clip the text
-            return (layout.boxes.get(f.id) ?? []).map((b, i) => (
-              <div
-                key={`${f.id}-${i}`}
-                onClick={() => onPick(f)}
-                style={{ left: b[0] - pad, top: b[1] - pad, width: b[2] + pad * 2, height: b[3] + pad * 2 }}
-                className={cn(
-                  "absolute cursor-pointer rounded-sm transition-colors",
-                  isActive
-                    ? "border-2 border-warning"
-                    : "border border-transparent hover:border-primary/50 hover:bg-primary/10",
-                )}
-              />
-            ));
-          })}
+    <div className="flex min-h-0 flex-1 flex-col gap-1.5">
+      {loaded && !loaded.index && (
+        <p className="text-[11px] text-muted-foreground">
+          This document is too large to box facts on — use the Text view to see where a fact came from.
+        </p>
+      )}
+      <div ref={scrollRef} className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background">
+        <div className="relative" style={layout ? { width: layout.width, height: layout.height } : undefined}>
+          <iframe
+            ref={frameRef}
+            sandbox="allow-same-origin" // never with allow-scripts — see above
+            referrerPolicy="no-referrer"
+            srcDoc={preview.data.html}
+            title="Original document"
+            onLoad={onLoad}
+            // The page's `color-scheme: light dark` follows the frame's scheme.
+            style={{
+              colorScheme: resolvedTheme === "dark" ? "dark" : "light",
+              width: layout?.width ?? "100%",
+              height: layout?.height ?? "60vh",
+            }}
+            className="block border-0"
+          />
+          {layout &&
+            facts.flatMap((f) => {
+              const isActive = active?.id === f.id;
+              const pad = isActive ? 3 : 1; // the selected box grows a little so it doesn't clip the text
+              return (layout.boxes.get(f.id) ?? []).map((b, i) => (
+                <div
+                  key={`${f.id}-${i}`}
+                  onClick={() => onPick(f)}
+                  style={{ left: b[0] - pad, top: b[1] - pad, width: b[2] + pad * 2, height: b[3] + pad * 2 }}
+                  className={cn(
+                    "absolute cursor-pointer rounded-sm transition-colors",
+                    isActive
+                      ? "border-2 border-warning"
+                      : "border border-transparent hover:border-primary/50 hover:bg-primary/10",
+                  )}
+                />
+              ));
+            })}
+        </div>
       </div>
     </div>
   );

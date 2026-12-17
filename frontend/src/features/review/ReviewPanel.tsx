@@ -35,7 +35,7 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
-import { PreviewOverlay } from "./PreviewOverlay";
+import { type Located, PreviewOverlay } from "./PreviewOverlay";
 
 const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
 
@@ -191,7 +191,7 @@ function DocumentImageView({
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
-  onLocated: (ids: Set<number>) => void;
+  onLocated: (located: Located | null) => void;
 }) {
   if (mime && !isNative(mime) && geometry?.status !== "ready") {
     return (
@@ -412,8 +412,8 @@ export function ReviewPanel({ docId }: { docId: number }) {
 
   const [active, setActive] = useState<ExtractionRecord | null>(null);
   // Facts the preview overlay found on the page (types without geometry).
-  const [located, setLocated] = useState<{ docId: number; ids: Set<number> } | null>(null);
-  const onLocated = useCallback((ids: Set<number>) => setLocated({ docId, ids }), [docId]);
+  const [located, setLocated] = useState<(Located & { docId: number }) | null>(null);
+  const onLocated = useCallback((l: Located | null) => setLocated(l && { ...l, docId }), [docId]);
 
   // Document view: the image with bbox overlays (default, #70) or the parsed text.
   const [docView, setDocView] = useState<"image" | "text">("image");
@@ -436,7 +436,8 @@ export function ReviewPanel({ docId }: { docId: number }) {
     docView === "image" &&
     (geometry.data?.status === "ready"
       ? !f.provenance.bbox
-      : located?.docId === docId && !located.ids.has(f.id));
+      : // Only a fact the overlay looked for — a just-added one is unknown, not missing.
+        located?.docId === docId && located.tried.has(f.id) && !located.found.has(f.id));
 
   // Geometry populates each fact's bbox server-side; refetch the extractions once
   // it's ready so the overlay picks up the boxes without needing a manual edit.
