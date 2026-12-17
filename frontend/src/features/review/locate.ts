@@ -131,7 +131,14 @@ function findTrimmed(page: PageIndex, quote: string, relPos: number): Hit | null
   return null;
 }
 
-const isWordAt = (s: string, i: number) => i >= 0 && i < s.length && WORD.test(s[i]);
+/** Whether the character at UTF-16 index `i` is a letter or digit — the whole
+ * character, so an astral letter (𝐀, CJK Ext-B) counts when `i` is either half. */
+function isWordAt(s: string, i: number): boolean {
+  if (i < 0 || i >= s.length) return false;
+  const low = s.charCodeAt(i) >= 0xdc00 && s.charCodeAt(i) <= 0xdfff;
+  const j = low && i > 0 && s.charCodeAt(i - 1) >= 0xd800 && s.charCodeAt(i - 1) <= 0xdbff ? i - 1 : i;
+  return WORD.test(String.fromCodePoint(s.codePointAt(j)!));
+}
 
 /** Where the fact's text is on the page, or null when it can't be found there.
  * The span is in UTF-16 units of `content` — convert the backend's code-point

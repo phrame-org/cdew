@@ -179,6 +179,7 @@ function DocumentImageView({
   docId,
   mime,
   content,
+  toUnit,
   geometry,
   facts,
   active,
@@ -188,6 +189,7 @@ function DocumentImageView({
   docId: number;
   mime: string;
   content: string;
+  toUnit: (offset: number) => number;
   geometry: Geometry | undefined;
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
@@ -201,6 +203,7 @@ function DocumentImageView({
         docId={docId}
         mime={mime}
         content={content}
+        toUnit={toUnit}
         facts={facts}
         active={active}
         onPick={onPick}
@@ -665,6 +668,7 @@ export function ReviewPanel({ docId }: { docId: number }) {
                 docId={docId}
                 mime={doc.data?.mime ?? ""}
                 content={content}
+                toUnit={toUnit}
                 geometry={geometry.data}
                 facts={facts.data ?? NO_FACTS}
                 active={active}

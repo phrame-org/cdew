@@ -4,7 +4,6 @@ import { useTheme } from "next-themes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type ExtractionRecord, useDocumentPreview } from "@/features/documents/api";
 import { OriginalDocument } from "@/features/documents/OriginalDocument";
-import { codePointToUtf16 } from "@/lib/offsets";
 import { cn } from "@/lib/utils";
 
 import { type Box, boxesFor, findFact, type Hit, indexPage, type PageIndex, textPrefix } from "./locate";
@@ -29,6 +28,7 @@ export function PreviewOverlay({
   docId,
   mime,
   content,
+  toUnit,
   facts,
   active,
   onPick,
@@ -37,6 +37,7 @@ export function PreviewOverlay({
   docId: number;
   mime: string;
   content: string; // the parsed text the facts' char spans point into
+  toUnit: (offset: number) => number; // content's code-point offset → UTF-16 index (lib/offsets.ts)
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
@@ -51,7 +52,6 @@ export function PreviewOverlay({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const prefix = useMemo(() => textPrefix(content), [content]);
-  const toUnit = useMemo(() => codePointToUtf16(content), [content]);
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
 
