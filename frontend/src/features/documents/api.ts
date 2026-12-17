@@ -110,6 +110,18 @@ export function useDocumentText(id: number | null) {
   });
 }
 
+/** The original as an HTML page, for types the browser can't show itself
+ * (DOCX, XLSX, Markdown, text — backend documents/preview.py). */
+export function useDocumentPreview(id: number | null, enabled = true) {
+  return useQuery({
+    queryKey: id ? KEYS.documentPreview(id) : ["documents", "none", "preview"],
+    enabled: enabled && id != null,
+    staleTime: Infinity, // the original never changes
+    retry: false,
+    queryFn: async () => (await api.get<{ mime: string; html: string }>(`/documents/${id}/preview/`)).data,
+  });
+}
+
 export function useDocumentExtractions(id: number | null) {
   return useQuery({
     queryKey: id ? ["documents", id, "extractions"] : ["documents", "none", "extractions"],

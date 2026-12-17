@@ -30,6 +30,36 @@ def _xlsx_bytes() -> bytes:
     return buf.getvalue()
 
 
+def _docx_bytes(text: str) -> bytes:
+    """A minimal valid DOCX (one paragraph), built without python-docx."""
+    import zipfile
+
+    files = {
+        "[Content_Types].xml": (
+            '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+            '<Default Extension="xml" ContentType="application/xml"/>'
+            '<Override PartName="/word/document.xml" '
+            'ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'
+        ),
+        "_rels/.rels": (
+            '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+            '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" '
+            'Target="word/document.xml"/></Relationships>'
+        ),
+        "word/document.xml": (
+            '<?xml version="1.0" encoding="UTF-8"?><w:document '
+            'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>'
+            f"<w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
+        ),
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        for name, body in files.items():
+            z.writestr(name, body)
+    return buf.getvalue()
+
+
 class DocumentUploadTests(APITestCase):
     def setUp(self):
         from apps.accounts.models import Role, RoleAssignment
@@ -66,6 +96,52 @@ class DocumentUploadTests(APITestCase):
         assert f.status_code == 200
         assert f["Content-Type"].startswith("text/plain")
         assert b"".join(f.streaming_content) == b"raw original bytes"
+
+    def test_preview_renders_text_escaped(self):
+        doc_id = self._upload("n.txt", b"Hb <b>9.1</b> & low", "text/plain").json()["id"]
+        r = self.client.get(f"/api/v1/documents/{doc_id}/preview/")
+        assert r.status_code == 200
+        assert "Hb &lt;b&gt;9.1&lt;/b&gt; &amp; low" in r.json()["html"]
+
+    def test_preview_renders_markdown_without_raw_html(self):
+        md = b"# Labs\n\n| Test | Value |\n|---|---|\n| Na | 140 |\n\n<script>alert(1)</script>\n"
+        doc_id = self._upload("n.md", md, "text/markdown").json()["id"]
+        page = self.client.get(f"/api/v1/documents/{doc_id}/preview/").json()["html"]
+        assert "<h1>Labs</h1>" in page and "<td>140</td>" in page
+        assert "<script>" not in page and "&lt;script&gt;" in page
+
+    def test_preview_renders_xlsx_as_a_table(self):
+        doc_id = self._upload(
+            "t.xlsx", _xlsx_bytes(), "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+        ).json()["id"]
+        page = self.client.get(f"/api/v1/documents/{doc_id}/preview/").json()["html"]
+        assert "<td>Sodium</td>" in page and '<td class="num">140</td>' in page
+
+    def test_preview_renders_docx(self):
+        doc_id = self._upload(
+            "n.docx", _docx_bytes("Progress note: stable."),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        ).json()["id"]
+        r = self.client.get(f"/api/v1/documents/{doc_id}/preview/")
+        assert r.status_code == 200, r.content
+        assert "Progress note: stable." in r.json()["html"]
+
+    def test_preview_rejects_pdf_and_images(self):
+        doc_id = self._upload("p.png", _PNG, "image/png").json()["id"]
+        assert self.client.get(f"/api/v1/documents/{doc_id}/preview/").status_code == 415
+
+    def test_preview_of_a_broken_file_fails_cleanly(self):
+        from apps.documents.preview import XLSX
+
+        doc_id = self._upload("t.txt", b"not a workbook", "text/plain").json()["id"]
+        SourceDocument.objects.filter(id=doc_id).update(mime=XLSX)
+        r = self.client.get(f"/api/v1/documents/{doc_id}/preview/")
+        assert r.status_code == 422 and r.json()["code"] == "preview_failed"
+
+    def test_preview_requires_auth(self):
+        doc_id = self._upload("orig.txt", b"x", "text/plain").json()["id"]
+        self.client.credentials()
+        assert self.client.get(f"/api/v1/documents/{doc_id}/preview/").status_code == 401
 
     def test_list_includes_latest_job_stage(self):
         self._upload("j.txt", b"Hemoglobin 9.1 g/dL", "text/plain")
