@@ -16,6 +16,8 @@ import logging
 from django.conf import settings
 from prefect import task
 
+from apps.core.logsafe import safe_error
+
 logger = logging.getLogger("apps.pipeline")
 
 GEMINI_TAG = "gemini"
@@ -33,8 +35,9 @@ def classify_task(doc_id: int) -> list[str]:
         doc = SourceDocument.objects.get(id=doc_id)
         return classify_document(doc).routed_types
     except Exception as exc:
-        # Log the exception *class* only (safe — not PHI); drop the message/chain.
-        logger.warning("task: classify failed doc=%s err=%s", doc_id, type(exc).__name__)
+        # Log the class (+ a provider's HTTP status/type) only — never the
+        # message/chain, which can carry PHI (core.logsafe).
+        logger.warning("task: classify failed doc=%s err=%s", doc_id, safe_error(exc))
         raise RuntimeError("classify_failed") from None
 
 
@@ -56,7 +59,7 @@ def extract_one_task(doc_id: int, definition_id: int, version_id: int | None = N
         # relevance snapshot id here and rebuilds the context the same way.
         return len(run_extractor(ExtractionContext(document=doc), definition, version))
     except Exception as exc:
-        logger.warning("task: extract failed doc=%s def=%s err=%s", doc_id, definition_id, type(exc).__name__)
+        logger.warning("task: extract failed doc=%s def=%s err=%s", doc_id, definition_id, safe_error(exc))
         raise RuntimeError("extract_failed") from None
 
 
@@ -71,7 +74,7 @@ def dry_run_one_task(version_id: int, sample_id: int) -> dict:
         sample = PromptTestSample.objects.select_related("document").get(id=sample_id)
         return dry_run_sample(version, sample)
     except Exception as exc:
-        logger.warning("task: dry-run failed sample=%s err=%s", sample_id, type(exc).__name__)
+        logger.warning("task: dry-run failed sample=%s err=%s", sample_id, safe_error(exc))
         raise RuntimeError("dry_run_failed") from None
 
 
