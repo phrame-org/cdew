@@ -53,6 +53,8 @@ export interface ExtractionRecord {
   domain: string;
   payload: Record<string, unknown>;
   provenance: {
+    // Code-point offsets into the parsed text (Python indexes) — convert with
+    // lib/offsets.ts before slicing a JS string.
     char_start: number;
     char_end: number;
     snippet: string;

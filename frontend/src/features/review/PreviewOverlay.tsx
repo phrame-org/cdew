@@ -28,6 +28,7 @@ export function PreviewOverlay({
   docId,
   mime,
   content,
+  toUnit,
   facts,
   active,
   onPick,
@@ -36,6 +37,7 @@ export function PreviewOverlay({
   docId: number;
   mime: string;
   content: string; // the parsed text the facts' char spans point into
+  toUnit: (offset: number) => number; // content's code-point offset → UTF-16 index (lib/offsets.ts)
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
@@ -65,11 +67,13 @@ export function PreviewOverlay({
     const out = new Map<number, Hit>();
     if (!loaded?.index) return out;
     for (const f of facts) {
-      const hit = findFact(loaded.index, content, prefix, f.provenance);
+      const { char_start, char_end, snippet } = f.provenance;
+      const span = { char_start: toUnit(char_start), char_end: toUnit(char_end), snippet };
+      const hit = findFact(loaded.index, content, prefix, span);
       if (hit) out.set(f.id, hit);
     }
     return out;
-  }, [loaded, facts, content, prefix]);
+  }, [loaded, facts, content, prefix, toUnit]);
 
   useEffect(() => {
     if (!loaded) return;
