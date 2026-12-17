@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Check, FileText, Image as ImageIcon, Loader2, Plus, Sparkles, Wand2, X } from "lucide-react";
 
@@ -20,6 +20,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import {
   type ExtractionRecord,
   type Geometry,
+  isNative,
   useClassifyDocument,
   useDocument,
   useDocumentExtractions,
@@ -34,6 +35,9 @@ import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
+import { PreviewOverlay } from "./PreviewOverlay";
+
+const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
 
 /** Fetch a page image as an authed blob → object URL (an <img src> can't send the
  * Bearer token). Revokes on unmount. */
@@ -167,22 +171,42 @@ function PageOverlay({
   );
 }
 
-/** The document-image view: pages with fact bbox overlays, or loading/failed state. */
+/** The document-image view: pages with fact bbox overlays, or loading/failed state.
+ * A type without page geometry (DOCX, XLSX, Markdown, text) shows its HTML
+ * preview with the facts boxed where their text is found (PreviewOverlay). */
 function DocumentImageView({
   docId,
   mime,
+  content,
   geometry,
   facts,
   active,
   onPick,
+  onLocated,
 }: {
   docId: number;
   mime: string;
+  content: string;
   geometry: Geometry | undefined;
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
+  onLocated: (ids: Set<number>) => void;
 }) {
+  if (mime && !isNative(mime) && geometry?.status !== "ready") {
+    return (
+      <PreviewOverlay
+        key={docId}
+        docId={docId}
+        mime={mime}
+        content={content}
+        facts={facts}
+        active={active}
+        onPick={onPick}
+        onLocated={onLocated}
+      />
+    );
+  }
   if (!geometry || geometry.status === "pending") {
     return (
       <div className="flex h-40 items-center justify-center gap-2 rounded-md border text-xs text-muted-foreground">
@@ -387,6 +411,9 @@ export function ReviewPanel({ docId }: { docId: number }) {
   const verified = doc.data?.verified ?? false;
 
   const [active, setActive] = useState<ExtractionRecord | null>(null);
+  // Facts the preview overlay found on the page (types without geometry).
+  const [located, setLocated] = useState<{ docId: number; ids: Set<number> } | null>(null);
+  const onLocated = useCallback((ids: Set<number>) => setLocated({ docId, ids }), [docId]);
 
   // Document view: the image with bbox overlays (default, #70) or the parsed text.
   const [docView, setDocView] = useState<"image" | "text">("image");
@@ -405,6 +432,11 @@ export function ReviewPanel({ docId }: { docId: number }) {
       triggerGeom.mutate();
     }
   }, [docView, geometry.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  const notLocated = (f: ExtractionRecord) =>
+    docView === "image" &&
+    (geometry.data?.status === "ready"
+      ? !f.provenance.bbox
+      : located?.docId === docId && !located.ids.has(f.id));
 
   // Geometry populates each fact's bbox server-side; refetch the extractions once
   // it's ready so the overlay picks up the boxes without needing a manual edit.
@@ -570,7 +602,7 @@ export function ReviewPanel({ docId }: { docId: number }) {
                   objectType={f.object_type ? byKey[f.object_type] : undefined}
                   active={active?.id === f.id}
                   saving={actions.editFact.isPending}
-                  showNotLocated={docView === "image" && geometry.data?.status === "ready" && !f.provenance.bbox}
+                  showNotLocated={notLocated(f)}
                   onSelect={() => setActive(f)}
                   onSave={(payload) =>
                     actions.editFact.mutate({ id: f.id, payload }, { onSuccess: () => toast.success("Fact updated") })
@@ -627,10 +659,12 @@ export function ReviewPanel({ docId }: { docId: number }) {
               <DocumentImageView
                 docId={docId}
                 mime={doc.data?.mime ?? ""}
+                content={content}
                 geometry={geometry.data}
-                facts={facts.data ?? []}
+                facts={facts.data ?? NO_FACTS}
                 active={active}
                 onPick={setActive}
+                onLocated={onLocated}
               />
             ) : (
               <pre className="min-h-0 flex-1 overflow-auto whitespace-pre-wrap rounded-md bg-muted p-3 text-xs leading-relaxed">

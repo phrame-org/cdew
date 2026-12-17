@@ -470,8 +470,11 @@ docs), §15 revisits adding a layout-aware OCR engine to populate it.
 > 3. **Google Document AI**, only when `DOCAI_ENABLED`.
 >
 > `GEOMETRY_ENGINES` sets the order, and `DocumentGeometry.engine` records which engine ran. When no
-> engine applies (e.g. plain text), geometry is `unavailable`. The Document view then shows the
-> original file **without the highlight overlay**, and the Text view still highlights the span.
+> engine applies (e.g. plain text), geometry is `unavailable`. A DOCX, XLSX, Markdown or text file
+> then shows its HTML preview (`documents/preview.py`) with each fact boxed where its text is found
+> on the page, matched on letters and digits only (`review/locate.ts`), since markitdown's markup
+> differs from the preview's. A fact that can't be found there is marked *not located*. Any other
+> type shows the original file without boxes. The Text view always highlights the span.
 
 ---
 

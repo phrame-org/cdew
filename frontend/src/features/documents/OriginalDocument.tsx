@@ -5,7 +5,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 
-import { useDocumentPreview } from "./api";
+import { isNative, useDocumentPreview } from "./api";
 
 type FileUrl = { url: string | null; failed: boolean };
 
@@ -38,7 +38,6 @@ function useDocumentFileUrl(id: number | null, enabled = true): FileUrl {
   return state && state.id === id ? { url: state.url, failed: state.failed } : { url: null, failed: false };
 }
 
-const isNative = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
 
 /** The original upload, previewed inline: a PDF in the browser's viewer, an image
  * as is, and any other type (DOCX, XLSX, Markdown, text) as the HTML page the
