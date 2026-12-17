@@ -29,14 +29,26 @@ DEFAULT_THRESHOLD = 0.5
 DEFAULT_LOW_FLOOR = 0.15
 
 
+def exclusive_rank(value) -> int:
+    """A taxonomy type's ``exclusive`` flag as a rank: ``true`` is 1, a positive
+    integer is itself, anything else (absent, false) is 0 — not exclusive."""
+    if value is True:
+        return 1
+    if isinstance(value, int) and not isinstance(value, bool) and value > 0:
+        return value
+    return 0
+
+
 def apply_taxonomy(taxonomy, raw_scores, low_floor=DEFAULT_LOW_FLOOR):
     """(taxonomy, raw scores) → (scores, routed_types, outcome, reason).
 
     - Each type scored independently; those at/above their threshold are routed.
     - Unknown types (not in the taxonomy) are dropped.
-    - A routed type marked ``exclusive`` (e.g. full_medical_records: a bundle holds
-      labs, imaging and visit notes, but routes to the records extractor alone)
-      drops every non-exclusive routed type. Scores still list every type.
+    - A routed type marked ``exclusive`` drops the other routed types: only the
+      routed types of the highest exclusive rank stay (``exclusive_rank``). E.g.
+      an MRD report (rank 1) drops the NGS type of its method, and a records
+      bundle (rank 2) drops even a marrow report (rank 1) inside it. Scores still
+      list every type.
     - Empty routed set → unclassified; reason distinguishes a plausible-but-under-
       threshold best score (`ambiguous`) from nothing above the floor
       (`out_of_taxonomy`).
@@ -55,9 +67,10 @@ def apply_taxonomy(taxonomy, raw_scores, low_floor=DEFAULT_LOW_FLOOR):
 
     scores = [{"type": t, "confidence": best.get(t, 0.0)} for t in thresholds]
     routed = sorted(t for t, c in best.items() if c >= thresholds[t])
-    exclusive = {t["type"] for t in taxonomy if t.get("exclusive") is True}
-    if exclusive & set(routed):
-        routed = [t for t in routed if t in exclusive]
+    rank = {t["type"]: exclusive_rank(t.get("exclusive")) for t in taxonomy}
+    top_rank = max((rank[t] for t in routed), default=0)
+    if top_rank:
+        routed = [t for t in routed if rank[t] == top_rank]
 
     if routed:
         return scores, routed, ClassificationOutcome.ROUTED, ""

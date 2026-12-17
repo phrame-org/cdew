@@ -30,10 +30,11 @@ class ModelSettingsTests(SimpleTestCase):
 class ResolveTests(TestCase):
     def test_active_classifier_is_promop_aligned(self):
         # Migration 0011 (P3, #97): v2 is promop's document types + CDEW's additions;
-        # 0016 publishes v3 = v2 with full_medical_records exclusive.
+        # 0016 publishes v3 = v2 with full_medical_records exclusive; 0017 publishes
+        # v4 with exclusive ranks (mrd, bone_marrow 1; full_medical_records 2).
         v = get_active_classifier()
         assert v.definition.key == CLASSIFIER_KEY
-        assert v.status == "published" and v.version == 3
+        assert v.status == "published" and v.version == 4
         by_type = {t["type"]: t["promop_doc_type"] for t in v.taxonomy}
         assert by_type["lab_results"] == "LAB_RESULTS" and by_type["bone_marrow"] == "BONE_MARROW"
         assert by_type["office_visit"] == by_type["immunohistochemistry"] == "OTHER"  # CDEW additions

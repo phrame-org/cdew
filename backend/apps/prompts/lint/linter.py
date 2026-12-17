@@ -145,8 +145,13 @@ def lint_taxonomy(taxonomy, known_doc_types=None):
         # canonical, ``description`` is the legacy key. Warn only if both empty.
         if not (isinstance(t, dict) and (t.get("prompt") or t.get("description") or "").strip()):
             findings.append(Finding("warning", "W110", f"taxonomy[{i}]", "type has an empty prompt"))
-        if isinstance(t, dict) and "exclusive" in t and not isinstance(t["exclusive"], bool):
-            findings.append(Finding("error", "E063", f"taxonomy[{i}]", "exclusive must be true or false"))
+        flag = t.get("exclusive") if isinstance(t, dict) else None
+        if flag is not None and not (
+            isinstance(flag, bool) or (isinstance(flag, int) and flag > 0)
+        ):
+            findings.append(
+                Finding("error", "E063", f"taxonomy[{i}]", "exclusive must be true, false or a positive integer rank")
+            )
         if known_doc_types is not None and isinstance(t, dict):
             code = t.get("promop_doc_type")
             if not code:

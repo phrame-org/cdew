@@ -4,7 +4,6 @@ import { Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -27,10 +26,15 @@ interface TaxRow {
   prompt: string;
   threshold: number;
   promop_doc_type: string; // promop's PatientDocument.doc_type (P3, #97); "" = none
-  exclusive: boolean; // routed → the document routes to exclusive types only (classify.apply_taxonomy)
+  // Exclusive rank, 0 = not exclusive. Routed → only the routed types of the
+  // highest rank stay (classify.apply_taxonomy); `true` in a taxonomy is rank 1.
+  exclusive: number;
 }
 
-const EMPTY_ROW: TaxRow = { type: "", prompt: "", threshold: 0.5, promop_doc_type: "", exclusive: false };
+const EMPTY_ROW: TaxRow = { type: "", prompt: "", threshold: 0.5, promop_doc_type: "", exclusive: 0 };
+
+const exclusiveRank = (v: unknown): number =>
+  v === true ? 1 : typeof v === "number" && Number.isInteger(v) && v > 0 ? v : 0;
 const NONE = "__none__"; // Select can't hold "" as a value
 
 // `prompt` is the canonical per-type field; older versions used `description`.
@@ -42,18 +46,18 @@ function toRows(taxonomy: unknown[]): TaxRow[] {
       description?: string;
       threshold?: number;
       promop_doc_type?: string;
-      exclusive?: boolean;
+      exclusive?: boolean | number;
     }[]
   ).map((t) => ({
     type: t.type ?? "",
     prompt: t.prompt ?? t.description ?? "",
     threshold: typeof t.threshold === "number" ? t.threshold : 0.5,
     promop_doc_type: t.promop_doc_type ?? "",
-    exclusive: t.exclusive === true,
+    exclusive: exclusiveRank(t.exclusive),
   }));
 }
 
-/** Rows as saved: an unset promop document type and a false `exclusive` are left out. */
+/** Rows as saved: an unset promop document type and a zero `exclusive` rank are left out. */
 const toTaxonomy = (rows: TaxRow[]) =>
   rows.map(({ promop_doc_type, exclusive, ...r }) => ({
     ...r,
@@ -198,7 +202,7 @@ export function TaxonomiesPage() {
                         <TableHead className="w-24">Threshold</TableHead>
                         <TableHead
                           className="w-20 text-center"
-                          title="When this type is routed, the document routes to exclusive types only (e.g. a records bundle: not also to the types of the reports inside it)"
+                          title="Exclusive rank (blank = not exclusive). When exclusive types are routed, only those of the highest rank stay: a marrow report (1) drops its IHC panel; a records bundle (2) drops even a marrow report inside it"
                         >
                           Exclusive
                         </TableHead>
@@ -263,11 +267,16 @@ export function TaxonomiesPage() {
                             />
                           </TableCell>
                           <TableCell className="text-center">
-                            <Checkbox
-                              checked={r.exclusive}
+                            <Input
+                              type="number"
+                              min={0}
+                              step={1}
+                              className="mx-auto w-16"
+                              placeholder="—"
+                              value={r.exclusive || ""}
                               disabled={!isDraft}
-                              aria-label={`${r.type || "type"} is exclusive`}
-                              onCheckedChange={(c) => setRow(i, { exclusive: c === true })}
+                              aria-label={`${r.type || "type"} exclusive rank`}
+                              onChange={(e) => setRow(i, { exclusive: exclusiveRank(Number(e.target.value)) })}
                             />
                           </TableCell>
                           <TableCell>
