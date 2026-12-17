@@ -4,6 +4,7 @@ import { useTheme } from "next-themes";
 import { Skeleton } from "@/components/ui/skeleton";
 import { type ExtractionRecord, useDocumentPreview } from "@/features/documents/api";
 import { OriginalDocument } from "@/features/documents/OriginalDocument";
+import { codePointToUtf16 } from "@/lib/offsets";
 import { cn } from "@/lib/utils";
 
 import { type Box, boxesFor, findFact, type Hit, indexPage, type PageIndex, textPrefix } from "./locate";
@@ -50,6 +51,7 @@ export function PreviewOverlay({
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [layout, setLayout] = useState<Layout | null>(null);
   const prefix = useMemo(() => textPrefix(content), [content]);
+  const toUnit = useMemo(() => codePointToUtf16(content), [content]);
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
 
@@ -65,11 +67,13 @@ export function PreviewOverlay({
     const out = new Map<number, Hit>();
     if (!loaded?.index) return out;
     for (const f of facts) {
-      const hit = findFact(loaded.index, content, prefix, f.provenance);
+      const { char_start, char_end, snippet } = f.provenance;
+      const span = { char_start: toUnit(char_start), char_end: toUnit(char_end), snippet };
+      const hit = findFact(loaded.index, content, prefix, span);
       if (hit) out.set(f.id, hit);
     }
     return out;
-  }, [loaded, facts, content, prefix]);
+  }, [loaded, facts, content, prefix, toUnit]);
 
   useEffect(() => {
     if (!loaded) return;

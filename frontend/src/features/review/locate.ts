@@ -133,7 +133,9 @@ function findTrimmed(page: PageIndex, quote: string, relPos: number): Hit | null
 
 const isWordAt = (s: string, i: number) => i >= 0 && i < s.length && WORD.test(s[i]);
 
-/** Where the fact's text is on the page, or null when it can't be found there. */
+/** Where the fact's text is on the page, or null when it can't be found there.
+ * The span is in UTF-16 units of `content` — convert the backend's code-point
+ * offsets first (lib/offsets.ts). */
 export function findFact(
   page: PageIndex,
   content: string,

@@ -32,6 +32,7 @@ import { OriginalDocument } from "@/features/documents/OriginalDocument";
 import { FIELD_LABELS, type ObjectType, useObjectTypes } from "@/features/prompts/api";
 import { isJobActive, useJobs } from "@/features/workflow/api";
 import { api } from "@/lib/api";
+import { codePointToUtf16 } from "@/lib/offsets";
 import { cn } from "@/lib/utils";
 import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
@@ -488,11 +489,14 @@ export function ReviewPanel({ docId }: { docId: number }) {
   };
 
   const content = text.data?.content ?? "";
+  const toUnit = useMemo(() => codePointToUtf16(content), [content]);
   const highlighted = useMemo(() => {
     if (!active) return content;
-    const { char_start: s, char_end: e } = active.provenance;
+    const s = toUnit(active.provenance.char_start);
+    const e = toUnit(active.provenance.char_end);
+    if (s < 0 || e <= s) return content; // no span in this text
     return [content.slice(0, s), content.slice(s, e), content.slice(e)];
-  }, [content, active]);
+  }, [content, active, toUnit]);
 
   const useSelection = () => {
     const sel = window.getSelection()?.toString().trim();
