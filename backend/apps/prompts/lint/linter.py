@@ -146,7 +146,7 @@ def lint_taxonomy(taxonomy, known_doc_types=None):
         if not (isinstance(t, dict) and (t.get("prompt") or t.get("description") or "").strip()):
             findings.append(Finding("warning", "W110", f"taxonomy[{i}]", "type has an empty prompt"))
         flag = t.get("exclusive") if isinstance(t, dict) else None
-        if flag is not None and not (
+        if isinstance(t, dict) and "exclusive" in t and not (
             isinstance(flag, bool) or (isinstance(flag, int) and flag > 0)
         ):
             findings.append(

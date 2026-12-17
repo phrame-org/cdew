@@ -8,28 +8,40 @@ moves to rank 2, so a bundle that holds a marrow or MRD report still routes to
 the records extractor alone (classify.apply_taxonomy keeps only the routed types
 of the highest rank).
 
-Published versions are immutable, so this publishes a new classifier version
-with the ranks and makes it active. Skipped when the ranks are already set.
+Published versions are immutable, so this publishes a new version of the seeded
+classifier with the ranks and makes it active. An author's own choice is kept:
+``mrd`` / ``bone_marrow`` change only when they carry no ``exclusive`` key, and
+``full_medical_records`` only when it is still rank 1 (0016's ``true``). Nothing
+is published when nothing changes.
 """
 from django.db import migrations
 from django.db.models import Max
 from django.utils import timezone
 
-RANKS = {"full_medical_records": 2, "mrd": 1, "bone_marrow": 1}
+CLASSIFIER_KEY = "document_classifier"  # prompts.resolve.CLASSIFIER_KEY, frozen here
+NEW_EXCLUSIVE = ("mrd", "bone_marrow")
+RECORDS = "full_medical_records"
+
+
+def _ranked(row):
+    if not isinstance(row, dict):
+        return row
+    if row.get("type") in NEW_EXCLUSIVE and "exclusive" not in row:
+        return {**row, "exclusive": 1}
+    if row.get("type") == RECORDS and row.get("exclusive") in (True, 1):  # True == 1
+        return {**row, "exclusive": 2}
+    return row
 
 
 def forward(apps, schema_editor):
     PromptDefinition = apps.get_model("prompts", "PromptDefinition")
     PromptVersion = apps.get_model("prompts", "PromptVersion")
 
-    for classifier in PromptDefinition.objects.filter(kind="classifier"):
+    for classifier in PromptDefinition.objects.filter(kind="classifier", key=CLASSIFIER_KEY):
         active = classifier.active_version
         if active is None:
             continue
-        taxonomy = [
-            {**t, "exclusive": RANKS[t["type"]]} if isinstance(t, dict) and t.get("type") in RANKS else t
-            for t in active.taxonomy
-        ]
+        taxonomy = [_ranked(t) for t in active.taxonomy]
         if taxonomy == active.taxonomy:
             continue
         version = PromptVersion.objects.create(

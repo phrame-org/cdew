@@ -267,17 +267,26 @@ export function TaxonomiesPage() {
                             />
                           </TableCell>
                           <TableCell className="text-center">
-                            <Input
-                              type="number"
-                              min={0}
-                              step={1}
-                              className="mx-auto w-16"
-                              placeholder="—"
-                              value={r.exclusive || ""}
+                            <Select
+                              value={r.exclusive ? String(r.exclusive) : NONE}
+                              onValueChange={(v) => setRow(i, { exclusive: exclusiveRank(Number(v)) })}
                               disabled={!isDraft}
-                              aria-label={`${r.type || "type"} exclusive rank`}
-                              onChange={(e) => setRow(i, { exclusive: exclusiveRank(Number(e.target.value)) })}
-                            />
+                            >
+                              <SelectTrigger className="mx-auto w-16" aria-label={`${r.type || "type"} exclusive rank`}>
+                                <SelectValue>{r.exclusive || "—"}</SelectValue>
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value={NONE}>—</SelectItem>
+                                {[...new Set([1, 2, 3, r.exclusive])]
+                                  .filter((n) => n > 0)
+                                  .sort((a, b) => a - b)
+                                  .map((n) => (
+                                    <SelectItem key={n} value={String(n)}>
+                                      {n}
+                                    </SelectItem>
+                                  ))}
+                              </SelectContent>
+                            </Select>
                           </TableCell>
                           <TableCell>
                             {isDraft && (

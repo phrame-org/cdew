@@ -51,9 +51,23 @@ class ExclusiveRoutingTests(SimpleTestCase):
 
     def test_lint_accepts_a_boolean_or_a_positive_rank(self):
         assert not [f for f in lint_taxonomy(TAXONOMY) if f.level == "error"]
-        for bad in ("yes", 0, -1, 1.5):
+        for bad in ("yes", 0, -1, 1.5, None):
             taxonomy = [{**TAXONOMY[0], "exclusive": bad}]
             assert [f.code for f in lint_taxonomy(taxonomy) if f.level == "error"] == ["E063"], bad
+
+
+class MigrationRowTests(SimpleTestCase):
+    def test_an_authors_choice_is_kept(self):
+        import importlib
+
+        ranked = importlib.import_module("apps.prompts.migrations.0017_mrd_marrow_exclusive")._ranked
+        assert ranked({"type": "mrd"})["exclusive"] == 1
+        assert ranked({"type": "mrd", "exclusive": False}) == {"type": "mrd", "exclusive": False}
+        assert ranked({"type": "bone_marrow", "exclusive": 3})["exclusive"] == 3
+        assert ranked({"type": "full_medical_records", "exclusive": True})["exclusive"] == 2
+        assert ranked({"type": "full_medical_records"}) == {"type": "full_medical_records"}
+        assert ranked({"type": "full_medical_records", "exclusive": False})["exclusive"] is False
+        assert ranked({"type": "ngs"}) == {"type": "ngs"}
 
 
 class ActiveClassifierTests(TestCase):
