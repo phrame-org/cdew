@@ -112,8 +112,11 @@ Each document flows top to bottom; stages run as Prefect tasks (§6).
    the first N pages scores **each taxonomy type independently**, so a document belongs to **zero, one,
    or many** types (each with its own confidence + per-type threshold). Fan out to the extractors of
    **every** type at/above its threshold — except that a routed type marked **`exclusive`** in the
-   taxonomy drops every non-exclusive routed type (`full_medical_records`: a bundle routes to the records
-   extractor only, not also to the labs, imaging and visit types of the reports inside it). Scores are
+   taxonomy drops the other routed types. `exclusive` is `true` (rank 1) or an integer rank; only the
+   routed types of the highest rank stay. `mrd` and `bone_marrow` are rank 1: an MRD report does not
+   also route to the `ngs` type of its method, nor a marrow report to the `immunohistochemistry` type of
+   its panel. `full_medical_records` is rank 2: a bundle routes to the records extractor only, not also
+   to the labs, imaging, visit or marrow types of the reports inside it. Scores are
    still recorded for every type. If **no type clears threshold** the document is
    **unclassified** → **human-classification queue** (never dropped), tagged with a **reason** so the
    queue can be triaged: **`ambiguous`** (a type scored but under its threshold — a likely match to
