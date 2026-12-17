@@ -110,6 +110,9 @@ export function useDocumentText(id: number | null) {
   });
 }
 
+/** A type the browser shows itself (PDF, images); others get the HTML preview. */
+export const isNative = (mime: string) => mime === "application/pdf" || mime.startsWith("image/");
+
 /** The original as an HTML page, for types the browser can't show itself
  * (DOCX, XLSX, Markdown, text — backend documents/preview.py). */
 export function useDocumentPreview(id: number | null, enabled = true) {

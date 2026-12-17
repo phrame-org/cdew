@@ -67,6 +67,19 @@ class XlsxTests(SimpleTestCase):
         with patch.object(preview, "MAX_ROWS", 40):
             assert "Showing the first" not in render_preview(_xlsx(build), XLSX)
 
+    def test_what_the_preview_adds_is_marked(self):
+        """Column letters, row numbers and notes aren't in the document, so the
+        review's fact boxes skip them (review/locate.ts)."""
+        with patch.object(preview, "MAX_ROWS", 1):
+            page = render_preview(_xlsx(lambda ws: ws.append(["a"]) or ws.append(["b"])), XLSX)
+        assert "<thead data-chrome>" in page
+        assert '<th class="rownum" data-chrome>1</th>' in page
+        assert '<p class="note" data-chrome>Showing the first 1 rows.</p>' in page
+        assert "<td>a</td>" in page
+
+    def test_a_markdown_table_has_no_chrome(self):
+        assert "data-chrome" not in render_preview(b"| a | b |\n|---|---|\n| 1 | 2 |", MARKDOWN).split("</style>")[1]
+
     def test_column_cut_is_noted(self):
         def build(ws):
             ws["A1"], ws["H1"] = "a", "h"

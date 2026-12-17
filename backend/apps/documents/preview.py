@@ -34,6 +34,11 @@ MAX_PAGE_CHARS = 30 * 1024 * 1024  # the rendered page (DOCX images are inlined)
 
 _CSP = "default-src 'none'; img-src data:; style-src 'unsafe-inline'"
 
+# Marks what the preview adds that isn't in the document (column letters, row
+# numbers, notes): the review's fact boxes skip it when matching the parsed text
+# (frontend review/locate.ts). Neither mammoth nor markdown-it emits it.
+CHROME = "data-chrome"
+
 _STYLE = """
 :root { color-scheme: light dark; }
 body { margin: 0; padding: 24px 28px; font: 14px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif;
@@ -175,7 +180,7 @@ def _render_xlsx(data: bytes) -> str:
     finally:
         values.close()
         formulas.close()
-    return "".join(parts) or '<p class="note">No sheets.</p>'
+    return "".join(parts) or f'<p class="note" {CHROME}>No sheets.</p>'
 
 
 def _sheet(ws, wf) -> list[str]:
@@ -208,7 +213,7 @@ def _sheet(ws, wf) -> list[str]:
 
     out = [f'<h2 class="sheet">{html.escape(ws.title)}</h2>']
     if not width:
-        return [*out, '<p class="note">Empty sheet.</p>']
+        return [*out, f'<p class="note" {CHROME}>Empty sheet.</p>']
     head = "".join(f"<th>{get_column_letter(j + 1)}</th>" for j in range(width))
     body = []
     for n, r in enumerate(rows, start=1):
@@ -216,12 +221,12 @@ def _sheet(ws, wf) -> list[str]:
         for j in range(width):
             text, cls = r[j] if j < len(r) else ("", "")
             tds.append(f'<td class="{cls}">{html.escape(text)}</td>' if cls else f"<td>{html.escape(text)}</td>")
-        body.append(f'<tr><th class="rownum">{n}</th>{"".join(tds)}</tr>')
-    out.append(f'<table><thead><tr><th></th>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>')
+        body.append(f'<tr><th class="rownum" {CHROME}>{n}</th>{"".join(tds)}</tr>')
+    out.append(f'<table><thead {CHROME}><tr><th></th>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>')
     if rows_cut:
-        out.append(f'<p class="note">Showing the first {MAX_ROWS} rows.</p>')
+        out.append(f'<p class="note" {CHROME}>Showing the first {MAX_ROWS} rows.</p>')
     if cols_cut:
-        out.append(f'<p class="note">Showing the first {MAX_COLS} columns.</p>')
+        out.append(f'<p class="note" {CHROME}>Showing the first {MAX_COLS} columns.</p>')
     return out
 
 
