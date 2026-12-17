@@ -21,6 +21,8 @@ import tempfile
 from django.conf import settings
 from django.utils.module_loading import import_string
 
+from apps.core.logsafe import safe_error
+
 from .models import DocumentStatus, DocumentText
 
 logger = logging.getLogger("apps.documents")
@@ -154,7 +156,7 @@ def model_pages(content: bytes, mime: str) -> list[str]:
         return transcribe_pages({"data": content, "media_type": mime})
     except Exception as exc:
         # Never log exception text — it can carry PHI. Safe category only.
-        logger.warning("parse: transcription failed err=%s", type(exc).__name__)
+        logger.warning("parse: transcription failed err=%s", safe_error(exc))
         return []
 
 
