@@ -116,6 +116,7 @@ uv run test-corpus/geometry_eval.py score test-corpus/runs/<stamp> --out /tmp/bo
 | wrong | The box is somewhere else. |
 | none | No box. |
 | no truth | The fact's position on the clean PDF isn't known. Not scored. |
+| unregistered | The fact is only on a page that didn't line up with its original. Not scored; the script prints a warning. |
 
 **Pages.** With `--out`, every page is drawn with the true positions in green and the boxes colored
 by verdict:
