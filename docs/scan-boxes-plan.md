@@ -193,11 +193,17 @@ What it means for the documents:
 
 ### Shipping step 1
 
-- **One PR** with the changes that were kept, plus tests for each rule. The tests use made-up word
+- **PRs.** 1a and 1b shipped together in #154, with tests for each rule. The tests use made-up word
   positions, as `geometry_engine_tests.py` does.
-- **Existing facts keep their old boxes** until those boxes are recomputed. A management command,
-  `remap_bboxes`, recomputes them from the stored OCR words, which covers 1b–1e. If 1a is kept, it
-  also reruns OCR. On staging, it is run from Render's shell.
+- **Existing facts keep their old boxes** until those boxes are recomputed. Geometry is cached once
+  a reviewer opens the Document view. `manage.py recompute_geometry` refreshes it:
+  - `--doc ID …` or `--all` (every document with geometry) reruns OCR, which 1a needs, then
+    re-maps the boxes;
+  - `--remap-only` re-maps the boxes from the stored words, which is enough for a mapping-only
+    change like 1b–1e.
+
+  On staging, run it over `render ssh`. A one-off Render job won't do: it can't see the persistent
+  disk that holds the originals.
 - **Checked on staging** with photo 31 (`/review/128`) and document 29.
 
 Staging's Tesseract comes from Debian and may be a different version from a local one (5.5.1 here),
