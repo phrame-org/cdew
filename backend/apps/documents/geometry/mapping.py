@@ -241,6 +241,40 @@ def _name_words(payload: dict) -> list[str]:
     return []
 
 
+# An abbreviation in brackets: at most this many letters and digits, with a
+# capital or a digit ("LH", "6-OHMS", "THF + THE" — not "calculated").
+_ABBREV_LEN = 12
+
+
+def _name_variants(payload: dict) -> list[list[str]]:
+    """The forms a fact's name may take on the page, most specific first. An
+    extractor often adds a bracketed abbreviation or qualifier the report prints
+    differently: "Melatonin (6-OHMS)" as "Melatonin"; "Luteinizing hormone (LH)"
+    wrapped as "Luteinizing hormone" / "(LH)" in its cell; "Follicle stimulating
+    hormone (FSH)" as "Follicle stimulating" / "hormone (FSH)". So: the full name;
+    without the bracket; its first two words when longer (a wrapped cell's first
+    line); the abbreviation alone. Only word-like words count — a lone "+" or "-"
+    is often not read at all."""
+    raw = next((payload[k] for k in _NAME_KEYS if isinstance(payload.get(k), str) and payload[k].strip()), "")
+    variants: list[list[str]] = []
+
+    def add(text: str) -> None:
+        words = [w for w in _words(text) if _wordlike(w)]
+        if words and words not in variants:
+            variants.append(words)
+
+    add(raw)
+    base = re.sub(r"\([^)]*\)", " ", raw)
+    add(base)
+    base_words = [w for w in _words(base) if _wordlike(w)]
+    if len(base_words) >= 3:
+        add(" ".join(base_words[:2]))
+    for inner in re.findall(r"\(([^)]*)\)", raw):
+        if re.search(r"[A-Z0-9]", inner) and sum(ch.isalnum() for ch in inner) <= _ABBREV_LEN:
+            add(inner)
+    return variants
+
+
 def _row_has_name(row: list[dict], name_words: list[str]) -> bool:
     """Every name word appears in the row (as a token or a token substring —
     forgiving of Doc AI splitting or joining punctuation)."""
@@ -291,12 +325,13 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     snippet matching when the fact has no recognizable name / row. ``rows`` is
     ``_rows(tokens)``, passed in when mapping many facts so it's worked out once."""
     payload = rec.payload or {}
-    name_words = _name_words(payload)
     snippet = (rec.provenance or {}).get("snippet", "")
-    if name_words:
-        numbers, value_words = _fact_values(payload)
+    numbers, value_words = _fact_values(payload)
+    if rows is None:
+        rows = _rows(tokens)
+    for name_words in _name_variants(payload):  # the first form found on the page wins
         best = None  # (score, page, segment)
-        for page, row in rows if rows is not None else _rows(tokens):
+        for page, row in rows:
             if not _row_has_name(row, name_words):
                 continue
             seg = _data_segment(row, name_words, numbers, value_words)

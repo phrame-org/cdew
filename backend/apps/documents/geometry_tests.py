@@ -314,6 +314,39 @@ class BboxMappingTests(TestCase):
                for i, w in enumerate(["Glucose:95", "70-99", "mg/dL"])]
         assert [t["text"] for t in _data_segment(row, ["glucose"], {95.0}, set())] == ["Glucose:95", "70-99", "mg/dL"]
 
+    def test_name_variants(self):
+        """The forms a name may take on the page: in full; without its bracket; its
+        first two words (a wrapped cell's first line); the abbreviation alone."""
+        from apps.documents.geometry.mapping import _name_variants
+
+        def variants(name):
+            return _name_variants({"measurement_source_value": name})
+
+        assert variants("Follicle stimulating hormone (FSH)") == [
+            ["follicle", "stimulating", "hormone", "fsh"], ["follicle", "stimulating", "hormone"],
+            ["follicle", "stimulating"], ["fsh"]]
+        assert variants("LDL cholesterol (calculated)") == [["ldl", "cholesterol", "calculated"], ["ldl", "cholesterol"]]
+        assert variants("Metabolized cortisol (THF + THE)")[0] == ["metabolized", "cortisol", "thf", "the"]  # no "+"
+        assert variants("Sodium") == [["sodium"]]
+        assert _name_variants({}) == []
+
+    def test_a_name_the_report_prints_without_its_bracket_is_found(self):
+        """Corpus 24–26: the extractor named "Luteinizing hormone (LH)"; the report's
+        cell wraps it, "Luteinizing hormone" on the value's line, "(LH)" below."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        def line(y, words, x0=0.05):
+            return [{"page": 1, "text": w, "bbox": [x0 + i * 0.12, y, x0 + i * 0.12 + 0.1, y + 0.012]}
+                    for i, w in enumerate(words)]
+
+        tokens = line(0.30, ["Luteinizing", "hormone", "9.8", "IU/L", "1.7-8.6"]) + line(0.32, ["(LH)"])
+        rec = SimpleNamespace(payload={"measurement_source_value": "Luteinizing hormone (LH)", "value_as_number": 9.8},
+                              provenance={"snippet": "", "bbox": None})
+        box = record_to_bbox(rec, tokens)
+        assert box is not None and tokens[2]["bbox"] in box["rects"]  # the row with the value
+
     def test_a_gutter_is_not_filled(self):
         """Review #156: a gap wider than a third of the page is a gutter between
         columns, not a cell of the fact's row."""
