@@ -128,6 +128,16 @@ class TesseractTests(SimpleTestCase):
         ])
         assert [w["text"] for w in merged] == ["Progesterone"]
 
+    def test_a_garbled_guess_yields_to_the_words_read_one_by_one(self):
+        """Photo 09: the layout pass read "clonotypes detected" as one guess,
+        "cenatbesceleced" at confidence 0; the sparse pass read both words (91, 96).
+        The words replace the guess — the fact's name is "residual myeloma clonotypes"."""
+        merged = engines._merge_passes([
+            [self.word("myeloma", 90.0, 0.21, 0.26), self.word("cenatbesceleced", 0.0, 0.264, 0.398)],
+            [self.word("clonotypes", 91.0, 0.268, 0.337), self.word("detected", 96.0, 0.341, 0.396)],
+        ])
+        assert [w["text"] for w in merged] == ["myeloma", "clonotypes", "detected"]
+
     def test_one_pass_keeps_its_own_overlapping_words(self):
         """Only later passes are deduplicated against earlier ones: two words one
         pass reads overlapping (a stamp over a value) both stay."""
