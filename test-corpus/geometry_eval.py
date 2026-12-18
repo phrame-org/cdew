@@ -59,6 +59,7 @@ from apps.documents.geometry.mapping import (  # noqa: E402
     _has_fact_value,
     _name_words,
     _norm,
+    _number,
     _wordlike,
     record_to_bbox,
 )
@@ -93,11 +94,17 @@ def mime_of(name: str) -> str:
 # ── fetch: staging's facts for the run's scans ──────────────────────────────
 
 def fetch(run_dir: Path) -> None:
+    import os
+
     from load import Api
 
-    api = Api(STAGING, (ROOT / ".refresh").read_text().strip())
+    token = os.environ.get("CDEW_REFRESH") or (
+        (ROOT / ".refresh").read_text().strip() if (ROOT / ".refresh").exists() else "")
+    if not token:
+        sys.exit("no refresh token: set CDEW_REFRESH or write it to test-corpus/.refresh")
+    api = Api(STAGING, token)
     results = json.loads((run_dir / "results.json").read_text())
-    ids = {r["file"]: r["id"] for r in results["documents"]}
+    ids = {r["file"]: r["id"] for r in results["documents"] if r.get("id")}  # none: the upload failed
     out = {}
     for s in scans():
         if s["file"] not in ids:
@@ -158,35 +165,37 @@ def _apply(t, X, Y):
 
 def register(clean_words: list[dict], scan_passes: list[list[dict]], diag: float):
     """Fit the transform from words unique on the clean page and within an OCR
-    pass (RANSAC, then least squares on the inliers). None when fewer than 8
-    words agree."""
+    pass (RANSAC, then least squares on the inliers). Returns (transform or
+    None, distinct words that agree); None when fewer than 8 agree. A word read
+    by both passes is one word, not two."""
     import math
     from collections import Counter
 
     cc = Counter(w["w"] for w in clean_words)
     cpos = {w["w"]: w["c"] for w in clean_words if cc[w["w"]] == 1 and len(w["w"]) >= 3}
-    pairs = []
+    pairs = []  # (word, clean point, scan point)
     for scan_words in scan_passes:
         sc = Counter(w["w"] for w in scan_words)
-        pairs += [(cpos[w["w"]], w["c"]) for w in scan_words if sc[w["w"]] == 1 and w["w"] in cpos]
-    if len(pairs) < 8:
-        return None, len(pairs)
+        pairs += [(w["w"], cpos[w["w"]], w["c"]) for w in scan_words if sc[w["w"]] == 1 and w["w"] in cpos]
+    if len({w for w, _, _ in pairs}) < 8:
+        return None, len({w for w, _, _ in pairs})
     tol = 0.006 * diag
     rng = random.Random(0)
-    best = []
+    best, best_words = [], 0
     for _ in range(600):
-        (p1, q1), (p2, q2) = rng.sample(pairs, 2)
+        (_, p1, q1), (_, p2, q2) = rng.sample(pairs, 2)
         if math.dist(p1, p2) < 20:
             continue
         t = _solve([p1, p2], [q1, q2])
         if abs(math.degrees(math.atan2(t[1], t[0]))) > 6:
             continue
-        inl = [(p, q) for p, q in pairs if math.dist(_apply(t, *p), q) < tol]
-        if len(inl) > len(best):
-            best = inl
-    if len(best) < 8:
-        return None, len(best)
-    return _solve(*zip(*best)), len(best)
+        inl = [(w, p, q) for w, p, q in pairs if math.dist(_apply(t, *p), q) < tol]
+        words = len({w for w, _, _ in inl})
+        if words > best_words:
+            best, best_words = inl, words
+    if best_words < 8:
+        return None, best_words
+    return _solve([p for _, p, _ in best], [q for _, _, q in best]), best_words
 
 
 # ── truth ───────────────────────────────────────────────────────────────────
@@ -205,20 +214,27 @@ def truth_for(fact: dict, clean_pages: dict[int, list[dict]]) -> tuple[str, list
     """(kind, places) on the clean pages; each place ``{page, name, value}`` (row) or
     ``{page, text}`` — boxes normalized to the clean page."""
     payload = fact["payload"]
-    name = _name_words(payload)
+    name = [w for w in _name_words(payload) if _wordlike(w)]  # as subwords() keeps the page's words
     numbers, value_words = _fact_values(payload)
+
+    def is_value(text: str) -> bool:
+        # A numeric value matches only that number, so a unit word can't stand in for it.
+        if numbers:
+            n = _number(_norm(text)) if any(c.isdigit() for c in text) else None
+            return n in numbers
+        return _has_fact_value([{"text": text}], numbers, value_words)
+
     places = []
     if name and (numbers or value_words):
         for page, words in clean_pages.items():
             for run in _runs(words, name):
                 nb = _union([w["bbox"] for w in run])
                 yc, h = (nb[1] + nb[3]) / 2, nb[3] - nb[1]
-                for w in words:
-                    b = w["bbox"]
-                    if b[0] >= nb[2] - 0.002 and abs((b[1] + b[3]) / 2 - yc) <= h and \
-                            _has_fact_value([{"text": w["text"]}], numbers, value_words):
-                        places.append({"page": page, "name": nb, "value": b})
-                        break  # the first value right of the name on its line
+                values = [w["bbox"] for w in words
+                          if w["bbox"][0] >= nb[2] - 0.002 and abs((w["bbox"][1] + w["bbox"][3]) / 2 - yc) <= h
+                          and is_value(w["text"])]
+                if values:  # the nearest to the name, not a range bound or a prior result further on
+                    places.append({"page": page, "name": nb, "value": min(values, key=lambda b: b[0])})
     if places:
         return "row", places
     snippet = [w for w in (_norm(p) for p in re.split(r"[\s/]+", fact.get("snippet") or "")) if w and _wordlike(w)]
@@ -286,7 +302,8 @@ def draw(image, places_by_fact, boxes_by_fact, verdicts, page: int, path: Path) 
                 for key in ("name", "value", "text"):
                     if key in p:
                         d.rectangle(sc(p[key]), outline=(0, 160, 0), width=1)
-    colour = {"right": (0, 90, 255), "partial": (255, 140, 0), "wrong": (220, 0, 0), "no truth": (128, 128, 128)}
+    colour = {"right": (0, 90, 255), "partial": (255, 140, 0), "wrong": (220, 0, 0), "no truth": (128, 128, 128),
+              "unregistered": (128, 128, 128)}
     for i, box in boxes_by_fact.items():
         if box and box["page"] == page:
             for r in box["rects"]:
@@ -303,10 +320,10 @@ def score(run_dir: Path, out: Path | None, only: set[str] | None) -> None:
     facts_by_file = json.loads((run_dir / "facts.json").read_text())
     if out:
         out.mkdir(parents=True, exist_ok=True)
-    cols = ("right", "partial", "wrong", "none", "no truth")
+    cols = ("right", "partial", "wrong", "none", "no truth", "unregistered")
     totals = dict.fromkeys(cols, 0)
     report = []
-    print(f"{'file':46} {'facts':>5} " + " ".join(f"{c:>8}" for c in cols) + "  registered")
+    print(f"{'file':46} {'facts':>5} " + " ".join(f"{c[:8]:>8}" for c in cols) + "  words per page")
     for s in scans():
         if s["file"] not in facts_by_file or (only and s["file"][:2] not in only):
             continue
@@ -351,14 +368,16 @@ def score(run_dir: Path, out: Path | None, only: set[str] | None) -> None:
 
         counts = dict.fromkeys(cols, 0)
         places_by_fact, boxes_by_fact, verdicts, rows = {}, {}, {}, []
+        scanned = set(page_map.values())
         for i, fact in enumerate(facts_by_file[s["file"]]):
-            kind, places = truth_for(fact, {cp: ws for cp, ws in clean_by_page.items() if cp in scan_of_clean})
+            kind, found = truth_for(fact, {cp: ws for cp, ws in clean_by_page.items() if cp in scanned})
             places = [{"page": scan_of_clean[p["page"]],
                        **{k: to_scan(v, scan_of_clean[p["page"]]) for k, v in p.items() if k != "page"}}
-                      for p in places]
+                      for p in found if p["page"] in scan_of_clean]
             rec = SimpleNamespace(payload=fact["payload"], provenance={"snippet": fact["snippet"]})
             box = record_to_bbox(rec, tokens)
-            v = verdict(kind, places, box) if places else "no truth"
+            # A fact found only on a page that didn't register isn't scored, but is counted.
+            v = verdict(kind, places, box) if places else "unregistered" if found else "no truth"
             counts[v] += 1
             places_by_fact[i], boxes_by_fact[i], verdicts[i] = places, box, v
             rows.append({"i": i, "kind": kind, "places": len(places), "verdict": v})
@@ -372,9 +391,12 @@ def score(run_dir: Path, out: Path | None, only: set[str] | None) -> None:
                 draw(image, places_by_fact, boxes_by_fact, verdicts, n, out / f"{s['file'][:2]}_{Path(s['file']).stem[3:]}_p{n}.png")
 
     scored = sum(totals[c] for c in cols[:4])
-    print(f"{'TOTAL':46} {scored + totals['no truth']:5} " + " ".join(f"{totals[c]:8}" for c in cols))
+    print(f"{'TOTAL':46} {sum(totals.values()):5} " + " ".join(f"{totals[c]:8}" for c in cols))
     if scored:
         print(f"right {totals['right'] / scored:.1%} of {scored} facts with a known position")
+    if totals["unregistered"]:
+        print(f"WARNING: {totals['unregistered']} facts are on pages that didn't line up with their original "
+              "(✗ in the words column) and aren't scored")
     (run_dir / "geometry_eval.json").write_text(json.dumps({"totals": totals, "documents": report}, indent=1))
 
 

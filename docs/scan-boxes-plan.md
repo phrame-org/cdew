@@ -14,12 +14,13 @@ comes from `documents/geometry/mapping.py`, which works in these steps:
 2. Box that row's words from the name through the value, units and range.
 3. If no row matches, fall back to the quoted text (the snippet).
 
-On the corpus's 15 scans and photos, 256 facts:
+On the corpus's 15 scans and photos, 256 facts. These counts are from staging's own geometry; the
+step 0 baseline below reruns Tesseract locally and boxes 239.
 
 | | Facts |
 |---|---|
 | Get a box | 232 |
-| Box includes the fact's value | 113 |
+| Box includes a word matching the fact's value | 113 |
 | Photo 31: box / box with value | 5 / 0 of 13 |
 
 The boxes on scans matter more than on text documents. On scans the extractor reads the image
@@ -48,28 +49,31 @@ Estrone footnote box counts as boxed. Each later step needs a true answer to com
 - **Where the true positions come from.** Every corpus scan or photo is a clean PDF that was
   rendered, then tilted, blurred and saved as an image (`generate.py: scanify`).
   - Documents 23–30 have their clean twin in the corpus.
-  - Photo 31 is a photo of document 30's first page.
+  - Photo 31 is a photo of document 30's second page, its results page.
   - For 02, 07, 09, 11, 19 and 22, `build_pdf(doc)` rebuilds the clean PDF.
 
   The clean PDF's text layer gives exact word positions. The script works out each scan page's
   rotation, scale and offset from words found in both versions, then carries each fact's true
   position onto the scan.
 - **What counts as a fact's true position.**
-  - For a lab-style row: the test name and the result value.
+  - For a lab-style row: the test name, and the nearest word right of it on its line that is the
+    result value. A numeric value has to match as a number, so a unit or a word of the result's
+    text ("Below range") can't stand in for it.
   - For a prose fact (consent, proxy): the quoted text.
 
-  A fact whose position can't be pinned down without doubt is left out and listed.
+  A fact found nowhere is counted as *no truth* and not scored. A fact found only on a page that
+  didn't line up is counted as *unregistered*, with a warning.
 - **Checked once by hand.** The true positions are drawn on every page and checked by eye before
   any score is trusted.
 - **The script,** `test-corpus/geometry_eval.py`, runs locally: the same Tesseract and the real
   matching code, against a snapshot of staging's facts. No API cost, and staging isn't touched. For
   each document and in total, it counts facts whose box is:
 
-  | Score | Meaning |
+  | Verdict | Meaning |
   |---|---|
-  | right | covers the name and the value |
-  | name only | what most boxes do today |
-  | wrong place | misses the fact's row |
+  | right | covers the name and the value, or the quoted text |
+  | partial | covers or touches only part of them: most boxes today cover the name only |
+  | wrong | touches none of them |
   | none | no box |
 
   It also writes each page with the boxes and the true positions drawn on, to a directory given on
@@ -77,8 +81,9 @@ Estrone footnote box counts as boxed. Each later step needs a true answer to com
 
 ### Baseline (2026-12-17, run r3 facts, Tesseract 5.5.1)
 
-Every scan page lined up with its clean original (at least 14 words agreeing). The true positions
-were checked by eye on documents 07, 19, 29 and 31.
+Every scan page with facts lined up with its clean original, with at least 41 distinct words
+agreeing. Only the cover page of document 30, which has no facts, didn't. The true positions were
+checked by eye on documents 07, 19, 27, 29 and 31.
 
 | Document | Facts | Right | Partial | Wrong | None | No truth |
 |---|---|---|---|---|---|---|
@@ -92,17 +97,19 @@ were checked by eye on documents 07, 19, 29 and 31.
 | 24 male panel scan | 12 | 8 | 1 | 1 | 2 | 0 |
 | 25 cortisol scan | 18 | 8 | 5 | 1 | 4 | 0 |
 | 26 metabolic scan | 15 | 14 | 0 | 0 | 1 | 0 |
-| 27 DUTCH scan | 61 | 26 | 25 | 2 | 0 | 8 |
+| 27 DUTCH scan | 61 | 3 | 48 | 2 | 0 | 8 |
 | 28 ZRT blood scan | 23 | 1 | 17 | 4 | 0 | 1 |
 | 29 ZRT serum scan | 26 | 4 | 20 | 1 | 0 | 1 |
 | 30 SpectraCell scan | 13 | 4 | 9 | 0 | 0 | 0 |
 | 31 SpectraCell photo | 13 | 0 | 4 | 1 | 8 | 0 |
-| **Total** | **256** | **105** | **106** | **17** | **17** | **11** |
+| **Total** | **256** | **82** | **129** | **17** | **17** | **11** |
 
-**Right: 105 of 245 (42.9%).** Partial boxes, nearly all name-only, are as common as right ones;
-that is step 1's main target.
+**Right: 82 of 245 (33.5%).** Partial boxes, nearly all name-only, outnumber right ones; that is
+step 1's main target.
 
 Other findings:
+- On 27 (DUTCH), the result's text ("Below luteal range") sits between the name and the value.
+  The box stops at that text, so 48 of its facts are partial.
 - The wrong boxes are mostly a fact boxed on a heading that mentions it instead of its own
   sentence. On 07 that's "ATM, BIRC3, BTK, PLCG2" in a heading; on 19 it's the "Health Care Proxy"
   title.
