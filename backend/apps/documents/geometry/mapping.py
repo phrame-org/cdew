@@ -499,7 +499,66 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     if run is not None:  # the quote covers clearly more than any row: a sentence, a label over its value
         page, matched, _ = run
         return {"page": page, "rects": _rects(matched, one_row=False)}
+    cell = _table_cell(payload, rows, numbers, value_words)
+    if cell is not None:
+        page, cell_tokens = cell
+        return {"page": page, "rects": _rects(cell_tokens, one_row=False)}
     return snippet_to_bbox(snippet, tokens)
+
+
+def _squash(word: str) -> str:
+    return "".join(ch for ch in word if ch.isalnum())
+
+
+# A table cell's name may be spread over the lines up to this far above its value
+# (page-normalized): a row label wrapped onto two lines, a column header.
+_CELL_ABOVE = 0.06
+
+
+def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: AbstractSet[float],
+                value_words: AbstractSet[str]) -> tuple[int, list[dict]] | None:
+    """A fact whose name no single row holds, found as a table cell: its own value,
+    and every word of its name either in the value's row to its left (the row
+    label) or in the lines just above it (a wrapped label, a column header) —
+    each word the nearest such token to the value. DUTCH page 3: "Patient
+    Percentages 2-OH" is the label "Patient" / "Percentages" left of 47.2% and the
+    header "2-OH" above it. Requiring the fact's own value keeps this from boxing
+    scattered words. Returns (page, the name tokens and the value token)."""
+    variants = _name_variants(payload)
+    if not variants or not (numbers or value_words):
+        return None
+    # Letters and digits only: a cell's header is often small print beside a legend
+    # swatch, which OCR reads with the hyphen lost and the swatch as a letter
+    # ("■2-OH" as "Mi20H", "■4-OH" as "M40H").
+    name = [_squash(w) for w in variants[0][0] if _squash(w)]
+    best = None  # (distance, page, tokens)
+    for idx, (page, row) in enumerate(rows):
+        for v in row:
+            if not _has_fact_value([v], numbers, value_words):
+                continue
+            vx, vy = _xc(v), _yc(v)
+            context = [t for t in row if t["bbox"][2] <= v["bbox"][0]]
+            for page2, above in reversed(rows[:idx]):
+                if page2 != page or vy - sum(_yc(t) for t in above) / len(above) > _CELL_ABOVE:
+                    break
+                context += above
+            picked, total = [], 0.0
+            for w in name:
+                near = [t for t in context if _squash(_fold(_norm(t["text"]))) == w
+                        or (len(w) > _SHORT_NAME_WORD and w in _squash(_fold(_norm(t["text"]))))]
+                if not near:
+                    break
+                t = min(near, key=lambda t: math.hypot(_xc(t) - vx, _yc(t) - vy))
+                total += math.hypot(_xc(t) - vx, _yc(t) - vy)
+                if not any(t is p for p in picked):
+                    picked.append(t)
+            else:
+                if best is None or total < best[0]:
+                    best = (total, page, picked + [v])
+    if best is None:
+        return None
+    _, page, cell = best
+    return page, sorted(cell, key=lambda t: (_yc(t), t["bbox"][0]))
 
 
 # Words too common to tell one row from another by the quote they share.
