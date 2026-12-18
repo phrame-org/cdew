@@ -140,7 +140,9 @@ Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known pos
 | 1b: rows that follow the page's tilt | 178 | 45 | 16 | 6 | yes |
 | 1c-i: the box reaches the fact's own value (+ merge fix) | 201 | 28 | 11 | 5 | yes |
 | 1c-ii: gaps between a row's words filled (+ #156 review fixes) | 218 | 11 | 11 | 5 | yes |
-| 1d: name variants (+ #157 review fixes) | **222** | 13 | 10 | 0 | yes |
+| 1d: name variants (+ #157 review fixes) | 222 | 13 | 10 | 0 | yes |
+| *rescored word by word (see 1e)* | *226* | *9* | *10* | *0* | |
+| 1e: the quote picks the row; quotes across lines | **238** | 5 | 2 | 0 | yes |
 
 **1a.** The Tesseract variants scored:
 
@@ -272,6 +274,31 @@ qualifier or unit ("Calculated", "mg/dL") is not taken as an abbreviation.
 
 All 5 are now boxed. Two of them score as partial even though they're boxed on the right row: the
 true name includes the wrapped second line, which the box doesn't reach.
+
+**1e: the fact's quote.** Every fact carries the text it was read from (its snippet), but boxes
+used it only as a last resort, as an exact run of words. The 17 facts scored by their quote, plus 3
+wrong rows, needed it:
+- **The quote picks the row** (`record_to_bbox`). Among rows that tie on holding the fact's value,
+  the one sharing the most words with the quote wins. That chooses "No variants detected in ATM,
+  BIRC3…" over the heading "Targeted sequencing (…, ATM, BIRC3 …)", and the quoted timepoint out of
+  four "Free cortisol" rows.
+- **The box runs on to the quote's last word** (`_through_quote`). A variant row's box stopped
+  before "Pathogenic", a long word after numbers, though the extractor quoted the whole row.
+- **Tolerant quote match** (`_quote_run`). The quote's words are found in order on one page and may
+  run across lines. Up to 3 other words may sit between two of them, such as the next label in
+  "Height Waist / 5 ft 8 in". At least 80% of the quote's words must be found, so a few may be
+  misread. When this run covers at least 25% more of the quote than the best row's box does, the
+  box is the run: a sentence, or a label over its value. A run's gaps are filled only between
+  consecutive words on the same line.
+
+**Scoring change.** A name or quote that wraps onto a second line was scored against one rectangle
+around both lines. A box over the words themselves couldn't fill that rectangle, so wrapped names
+(LDL, metabolized cortisol) and multi-line sentences (19) scored as partial even when boxed
+correctly. Now they are judged word by word: a name needs half its words covered, a quote 70%.
+`dev` rescored this way is 226 right (the italic row above), against which 1e's 238 compares.
+
+What's left (7): the Waist and Weight labels in the ZRT reports' label grid (28, 29), two
+symptom-chart rows on 29, and one sentence on 19.
 
 ### Shipping step 1
 

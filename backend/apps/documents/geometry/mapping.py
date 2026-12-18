@@ -92,6 +92,74 @@ def snippet_to_bbox(snippet: str, tokens: list[dict]) -> dict | None:
     return None
 
 
+# Quote matching (_quote_run): between two of the quote's words found in order, at
+# most _QUOTE_SKIP other words may lie (another column's label read in between,
+# OCR noise), and at least _QUOTE_MIN of the quote's words must be found (the rest
+# misread). A quote of fewer than _QUOTE_MIN_WORDS words is too short to place.
+_QUOTE_SKIP = 3
+_QUOTE_MIN = 0.8
+_QUOTE_MIN_WORDS = 3
+# The quote's run replaces the row's box when it covers this much more of the
+# quote: a sentence, a variant's whole row, a label with its value beneath.
+_QUOTE_BETTER = 0.25
+
+
+def _quote_words(snippet: str) -> list[str]:
+    return [w for w in _words(snippet) if _wordlike(w)]
+
+
+def _subwords(tokens: list[dict]) -> list[tuple[str, dict]]:
+    """Each token's normalized words (split like _words), with the token."""
+    return [(w, t) for t in tokens for w in _words(t["text"]) if _wordlike(w)]
+
+
+def _quote_run(snippet: str, tokens: list[dict]) -> tuple[int, list[dict], float] | None:
+    """Where the fact's quote is, tolerantly: its words found in order on one page,
+    across lines, allowing a few other words between them and a few of its own
+    misread. Returns (page, the matched tokens in order, the share of the quote's
+    words found), or None. The quote may start at any of its first 3 words (the
+    first may be misread)."""
+    words = _quote_words(snippet)
+    if len(words) < _QUOTE_MIN_WORDS:
+        return None
+    need = math.ceil(_QUOTE_MIN * len(words))
+    by_page: dict[int, list[dict]] = {}
+    for t in tokens:
+        by_page.setdefault(t["page"], []).append(t)
+    best = None  # ((found, -skipped), page, positions, seq)
+    for page, toks in by_page.items():
+        seq = _subwords(toks)
+        at: dict[str, list[int]] = {}
+        for i, (w, _) in enumerate(seq):
+            at.setdefault(w, []).append(i)
+        for j0 in range(min(3, len(words) - need + 1)):
+            for start in at.get(words[j0], ()):
+                found, pos, skipped, missing = [start], start, 0, j0
+                for w in words[j0 + 1:]:
+                    nxt = next((p for p in range(pos + 1, min(len(seq), pos + 2 + _QUOTE_SKIP)) if seq[p][0] == w),
+                               None)
+                    if nxt is None:
+                        missing += 1
+                        if len(words) - missing < need:
+                            break
+                        continue
+                    skipped += nxt - pos - 1
+                    pos = nxt
+                    found.append(nxt)
+                if len(found) >= need:
+                    key = (len(found), -skipped)
+                    if best is None or key > best[0]:
+                        best = (key, page, found, seq)
+    if best is None:
+        return None
+    (n, _), page, found, seq = best
+    matched: list[dict] = []
+    for p in found:
+        if not any(seq[p][1] is t for t in matched):
+            matched.append(seq[p][1])
+    return page, matched, n / len(words)
+
+
 def _xc(token: dict) -> float:
     b = token["bbox"]
     return (b[0] + b[2]) / 2
@@ -340,7 +408,8 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     numbers, value_words = _fact_values(payload)
     if rows is None:
         rows = _rows(tokens)
-    best = None  # (score, page, segment)
+    quote = set(_quote_words(snippet))
+    best = None  # (score, page, row, segment)
     # Rows found by every form of the name compete together, so a prose line
     # holding the full name can't beat the table row a shorter form finds with the
     # fact's value.
@@ -352,28 +421,65 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
             if not seg:
                 continue
             # The row that carries the fact's own value wins — a name is also
-            # mentioned in summary prose, often leading a line. Then the more
-            # specific form of the name. Then: a data row opens with the name (left
-            # edge) and carries some value, where a prose mention does neither; then
-            # the earliest/topmost such row (the main table beats later repeats). A
+            # mentioned in summary prose, often leading a line. Then the row that
+            # shares the most words with the fact's quote: of a heading listing
+            # genes and the sentence quoted about them, the sentence; of four
+            # timed rows of one test, the quoted time. Then the more specific
+            # form of the name. Then: a data row opens with the name (left edge)
+            # and carries some value, where a prose mention does neither; then the
+            # earliest/topmost such row (the main table beats later repeats). A
             # mis-extracted value just falls through to those rules.
             own_value = _has_fact_value(seg[1:], numbers, value_words)
             if needs_value and not own_value:
                 continue
+            shared = len(quote & {w for w, _ in _subwords(row)})
             leading = seg[0]["bbox"][0] - min(t["bbox"][0] for t in row) <= _LEADING_TOL
             has_value = _has_number(seg[1:])
             row_yc = sum(_yc(t) for t in row) / len(row)
-            score = (own_value, -rank, leading, has_value, -page, -row_yc)
+            score = (own_value, shared, -rank, leading, has_value, -page, -row_yc)
             if best is None or score > best[0]:
-                best = (score, page, seg)
+                best = (score, page, row, seg)
+    run = _quote_run(snippet, tokens)
     if best is not None:
-        _, page, seg = best
-        rects: list = []
-        for t in seg:  # a word the OCR merge kept twice is one box
-            if t["bbox"] not in rects:
-                rects.append(t["bbox"])
-        return {"page": page, "rects": rects + _gap_pieces(seg)}
+        _, page, row, seg = best
+        seg = _through_quote(row, seg, quote)
+        covered = len(quote & {w for w, _ in _subwords(seg)}) / len(quote) if quote else 0.0
+        if run is None or run[2] < covered + _QUOTE_BETTER:
+            return {"page": page, "rects": _rects(seg)}
+    if run is not None:  # the quote covers clearly more than any row: a sentence, a label over its value
+        page, matched, _ = run
+        return {"page": page, "rects": _rects(matched, one_row=False)}
     return snippet_to_bbox(snippet, tokens)
+
+
+def _through_quote(row: list[dict], seg: list[dict], quote: set[str]) -> list[dict]:
+    """The segment, run on along its row to the last word the fact's quote holds:
+    the extractor quoted the row it read ("TP53 c.743G>A … 18.0% Pathogenic"),
+    so the box shouldn't stop at a word the stop rule took for prose."""
+    if not quote or not seg:
+        return seg
+    end = max(i for i, t in enumerate(row) if t is seg[-1] or t is seg[0])
+    last = max((i for i in range(end + 1, len(row)) if {w for w in _words(row[i]["text"])} & quote), default=end)
+    return seg + row[end + 1 : last + 1]
+
+
+def _rects(tokens: list[dict], one_row: bool = True) -> list[list[float]]:
+    """The tokens' boxes (a word the OCR merge kept twice is one box), and the
+    gaps between them filled: across one row, or — for a quote that runs over
+    lines — only between consecutive words on the same line."""
+    rects: list = []
+    for t in tokens:
+        if t["bbox"] not in rects:
+            rects.append(t["bbox"])
+    if one_row:
+        return rects + _gap_pieces(tokens)
+    pieces = []
+    for a, b in zip(tokens, tokens[1:]):
+        ha, hb = a["bbox"][3] - a["bbox"][1], b["bbox"][3] - b["bbox"][1]
+        overlap = min(a["bbox"][3], b["bbox"][3]) - max(a["bbox"][1], b["bbox"][1])
+        if b["bbox"][0] > a["bbox"][2] and overlap >= min(ha, hb) / 2:
+            pieces += _gap_pieces([a, b])
+    return rects + pieces
 
 
 # Gaps between a row's words wider than this are filled (the review UI already

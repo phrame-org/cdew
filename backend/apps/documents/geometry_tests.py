@@ -391,6 +391,63 @@ class BboxMappingTests(TestCase):
         box = record_to_bbox(rec, tokens)
         assert box is not None and tokens[2]["bbox"] in box["rects"]  # the row with the value
 
+    @staticmethod
+    def words_line(y, words, x0=0.05, step=0.1, page=1):
+        return [{"page": page, "text": w, "bbox": [x0 + i * step, y, x0 + i * step + 0.08, y + 0.012]}
+                for i, w in enumerate(words)]
+
+    def test_the_quoted_sentence_beats_a_heading_listing_the_gene(self):
+        """Corpus 07: "ATM" is in the heading "Targeted sequencing (…, ATM, BIRC3 …)"
+        and in the sentence the extractor quoted; the sentence shares the quote's words."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        heading = self.words_line(0.30, ["Targeted", "sequencing", "(TP53,", "ATM,", "BIRC3)"])
+        sentence = self.words_line(0.50, ["No", "variants", "detected", "in", "ATM,", "BIRC3"])
+        rec = SimpleNamespace(payload={"gene": "ATM"},
+                              provenance={"snippet": "No variants detected in ATM, BIRC3", "bbox": None})
+        box = record_to_bbox(rec, heading + sentence)
+        assert sentence[4]["bbox"] in box["rects"] and heading[3]["bbox"] not in box["rects"]
+
+    def test_a_quote_is_found_across_lines_and_around_other_words(self):
+        """Corpus 19 and 29: a sentence wraps; a label's value sits on the line below,
+        with the next label read in between ("Height Waist / 5 ft 8 in")."""
+        from apps.documents.geometry.mapping import _quote_run
+
+        tokens = self.words_line(0.30, ["Height", "Waist"]) + self.words_line(0.32, ["5", "ft", "8", "in", "30", "in"])
+        page, matched, share = _quote_run("Height / 5 ft 8 in", tokens)
+        assert [t["text"] for t in matched] == ["Height", "5", "ft", "8", "in"] and share == 1.0
+        assert _quote_run("Weight / 155 lb", tokens) is None  # not there
+        assert _quote_run("Height 5", tokens) is None  # too short to place
+
+    def test_a_misread_word_still_finds_the_quote(self):
+        from apps.documents.geometry.mapping import _quote_run
+
+        tokens = self.words_line(0.30, ["I", "do", "want", "comf0rt", "care", "and", "pain", "relief"])
+        _, matched, share = _quote_run("I do want comfort care and pain relief", tokens)
+        assert len(matched) == 7 and share == 7 / 8
+
+    def test_the_box_runs_on_to_the_quotes_last_word(self):
+        """Corpus 07: a variant row's box stopped at "Pathogenic" (a long word after
+        numbers); the extractor quoted the whole row."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        row = self.words_line(0.40, ["TP53", "c.743G>A", "p.Arg248Gln", "18.0%", "Pathogenic"], step=0.15)
+        rec = SimpleNamespace(payload={"gene": "TP53"},
+                              provenance={"snippet": "TP53 c.743G>A p.Arg248Gln 18.0% Pathogenic", "bbox": None})
+        assert row[-1]["bbox"] in record_to_bbox(rec, row)["rects"]
+
+    def test_a_quote_over_lines_is_not_banded_across_them(self):
+        from apps.documents.geometry.mapping import _rects
+
+        a = self.words_line(0.30, ["unable,", "unwilling"])
+        b = self.words_line(0.33, ["telephone"])
+        pieces = _rects(a + b, one_row=False)[3:]
+        assert pieces and all(p[3] <= 0.30 + 0.012 + 1e-9 for p in pieces)  # only between the first line's words
+
     def test_a_gutter_is_not_filled(self):
         """Review #156: a gap wider than a third of the page is a gutter between
         columns, not a cell of the fact's row."""
