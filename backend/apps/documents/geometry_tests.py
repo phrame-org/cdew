@@ -314,6 +314,83 @@ class BboxMappingTests(TestCase):
                for i, w in enumerate(["Glucose:95", "70-99", "mg/dL"])]
         assert [t["text"] for t in _data_segment(row, ["glucose"], {95.0}, set())] == ["Glucose:95", "70-99", "mg/dL"]
 
+    def test_name_variants(self):
+        """The forms a name may take on the page: in full; without its bracket; the
+        abbreviation alone; the first two words of a longer name (a wrapped cell's
+        first line) — that one only on a row holding the fact's value."""
+        from apps.documents.geometry.mapping import _name_variants
+
+        def variants(name):
+            return _name_variants({"measurement_source_value": name})
+
+        assert variants("Follicle stimulating hormone (FSH)") == [
+            (["follicle", "stimulating", "hormone", "fsh"], False), (["follicle", "stimulating", "hormone"], False),
+            (["fsh"], False), (["follicle", "stimulating"], True)]
+        assert [v for v, _ in variants("Metabolized cortisol (THF + THE)")][:3] == [
+            ["metabolized", "cortisol", "thf", "the"], ["metabolized", "cortisol"], ["thf", "the"]]  # no "+"
+        assert variants("Sodium") == [(["sodium"], False)]
+        assert _name_variants({}) == []
+
+    def test_a_qualifier_or_unit_in_brackets_is_not_an_abbreviation(self):
+        """Review #157: "(Calculated)" or "(mg/dL)" would match many rows."""
+        from apps.documents.geometry.mapping import _name_variants
+
+        for name in ("LDL Cholesterol (Calculated)", "Glucose (mg/dL)", "Folate (Serum)"):
+            assert len(_name_variants({"measurement_source_value": name})) == 2, name  # full, without the bracket
+
+    def test_every_form_competes_and_the_row_with_the_value_wins(self):
+        """Review #157: a summary line holds the full name "Luteinizing hormone (LH)";
+        the table row, found only without the bracket, holds the value."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        def line(y, words, x0=0.05):
+            return [{"page": 1, "text": w, "bbox": [x0 + i * 0.12, y, x0 + i * 0.12 + 0.1, y + 0.012]}
+                    for i, w in enumerate(words)]
+
+        prose = line(0.10, ["Luteinizing", "hormone", "(LH)", "is", "elevated"])
+        table = line(0.40, ["Luteinizing", "hormone", "9.8", "IU/L"]) + line(0.42, ["(LH)"])
+        rec = SimpleNamespace(payload={"measurement_source_value": "Luteinizing hormone (LH)", "value_as_number": 9.8},
+                              provenance={"snippet": "", "bbox": None})
+        box = record_to_bbox(rec, prose + table)
+        assert table[2]["bbox"] in box["rects"] and prose[0]["bbox"] not in box["rects"]
+
+    def test_a_two_word_prefix_needs_the_value(self):
+        """Review #157: "Thyroid stimulating hormone (TSH)" must not land on a
+        "Thyroid stimulating immunoglobulin" row; the TSH row has the value."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        def line(y, words, x0=0.05):
+            return [{"page": 1, "text": w, "bbox": [x0 + i * 0.12, y, x0 + i * 0.12 + 0.1, y + 0.012]}
+                    for i, w in enumerate(words)]
+
+        tsi = line(0.30, ["Thyroid", "stimulating", "immunoglobulin", "0.4", "IU/L"])
+        tsh = line(0.40, ["TSH", "2.1", "mIU/L"])
+        rec = SimpleNamespace(payload={"measurement_source_value": "Thyroid stimulating hormone (TSH)",
+                                       "value_as_number": 2.1}, provenance={"snippet": "", "bbox": None})
+        box = record_to_bbox(rec, tsi + tsh)
+        assert box["rects"][0] == tsh[0]["bbox"]
+
+    def test_a_name_the_report_prints_without_its_bracket_is_found(self):
+        """Corpus 24–26: the extractor named "Luteinizing hormone (LH)"; the report's
+        cell wraps it, "Luteinizing hormone" on the value's line, "(LH)" below."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        def line(y, words, x0=0.05):
+            return [{"page": 1, "text": w, "bbox": [x0 + i * 0.12, y, x0 + i * 0.12 + 0.1, y + 0.012]}
+                    for i, w in enumerate(words)]
+
+        tokens = line(0.30, ["Luteinizing", "hormone", "9.8", "IU/L", "1.7-8.6"]) + line(0.32, ["(LH)"])
+        rec = SimpleNamespace(payload={"measurement_source_value": "Luteinizing hormone (LH)", "value_as_number": 9.8},
+                              provenance={"snippet": "", "bbox": None})
+        box = record_to_bbox(rec, tokens)
+        assert box is not None and tokens[2]["bbox"] in box["rects"]  # the row with the value
+
     def test_a_gutter_is_not_filled(self):
         """Review #156: a gap wider than a third of the page is a gutter between
         columns, not a cell of the fact's row."""

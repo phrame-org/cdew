@@ -139,7 +139,8 @@ Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known pos
 | 1a: two Tesseract passes, merged | 113 | 106 | 17 | 9 | yes |
 | 1b: rows that follow the page's tilt | 178 | 45 | 16 | 6 | yes |
 | 1c-i: the box reaches the fact's own value (+ merge fix) | 201 | 28 | 11 | 5 | yes |
-| 1c-ii: gaps between a row's words filled (+ #156 review fixes) | **218** | 11 | 11 | 5 | yes |
+| 1c-ii: gaps between a row's words filled (+ #156 review fixes) | 218 | 11 | 11 | 5 | yes |
+| 1d: name variants (+ #157 review fixes) | **222** | 13 | 10 | 0 | yes |
 
 **1a.** The Tesseract variants scored:
 
@@ -242,6 +243,35 @@ What it means for the documents:
   - mostly prose facts (07, 19), whose quoted text spans several lines;
   - boxes on a mention instead of the row: 1e's job;
   - a few labels with their value on the line below (Height, Waist and Weight on 29).
+
+**1d: name variants** (`mapping._name_variants`). This step was planned as OCR typos. The data
+showed something else: the 5 facts with no box all have a bracketed abbreviation or qualifier that
+the report prints differently, or a name that wraps in its cell.
+
+| Extracted name | On the page |
+|---|---|
+| "Melatonin (6-OHMS)" | "Melatonin" |
+| "LDL cholesterol (calculated)" | "LDL cholesterol" / "(calculated)", wrapped |
+| "Luteinizing hormone (LH)" | "Luteinizing hormone" / "(LH)", wrapped |
+| "Follicle stimulating hormone (FSH)" | "Follicle stimulating" / "hormone (FSH)", wrapped |
+
+A row must contain every word of the name, so none of these were found. Now the name is tried in
+these forms:
+1. the full name;
+2. without the bracket;
+3. the abbreviation alone: capital letters only, at most 12 letters and digits;
+4. its first two words, when it has three or more (a wrapped cell's first line).
+
+Rows found by every form compete together. A row holding the fact's value wins, then the more
+specific form. A row found only by the two-word prefix must hold the value, since other tests can
+start the same way ("Thyroid stimulating immunoglobulin" for "Thyroid stimulating hormone"). These
+last rules came from the #157 review.
+
+Only word-like words count, so a lone "+" that OCR may not read is skipped. A bracket holding a
+qualifier or unit ("Calculated", "mg/dL") is not taken as an abbreviation.
+
+All 5 are now boxed. Two of them score as partial even though they're boxed on the right row: the
+true name includes the wrapped second line, which the box doesn't reach.
 
 ### Shipping step 1
 
