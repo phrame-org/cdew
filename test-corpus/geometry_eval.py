@@ -236,14 +236,16 @@ def truth_for(fact: dict, clean_pages: dict[int, list[dict]]) -> tuple[str, list
                           if w["bbox"][0] >= nb[2] - 0.002 and abs((w["bbox"][1] + w["bbox"][3]) / 2 - yc) <= h
                           and is_value(w["text"])]
                 if values:  # the nearest to the name, not a range bound or a prior result further on
-                    places.append({"page": page, "name": nb, "value": min(values, key=lambda b: b[0])})
+                    places.append({"page": page, "name": nb, "value": min(values, key=lambda b: b[0]),
+                                   "name_words": [w["bbox"] for w in run]})
     if places:
         return "row", places
     snippet = [w for w in (_norm(p) for p in re.split(r"[\s/]+", fact.get("snippet") or "")) if w and _wordlike(w)]
     if len(snippet) >= 3:
         for page, words in clean_pages.items():
             for run in _runs(words, snippet):
-                places.append({"page": page, "text": _union([w["bbox"] for w in run])})
+                places.append({"page": page, "text": _union([w["bbox"] for w in run]),
+                               "words": [w["bbox"] for w in run]})
     return ("text", places) if places else ("none", [])
 
 
@@ -263,6 +265,13 @@ def _touches(region, rects, margin=0.003) -> bool:
     return any(r[0] - margin < x1 and x0 < r[2] + margin and r[1] - margin < y1 and y0 < r[3] + margin for r in rects)
 
 
+def _words_covered(words, rects) -> float:
+    """Share of the words at least half covered by the boxes — a name or quote
+    that wraps onto a second line is judged word by word, not by one rectangle
+    around both lines."""
+    return sum(_covered(w, rects) >= 0.5 for w in words) / len(words) if words else 0.0
+
+
 def verdict(kind: str, places: list[dict], box: dict | None) -> str:
     """Best over the fact's places. A box that only touches its name, value or
     text is partial; one that touches none of them is wrong."""
@@ -275,11 +284,12 @@ def verdict(kind: str, places: list[dict], box: dict | None) -> str:
             continue
         rects = box["rects"]
         if kind == "row":
-            hits = (_covered(p["name"], rects) >= 0.5) + (_covered(p["value"], rects) >= 0.5)
+            hits = (_words_covered(p["name_words"], rects) >= 0.5) + (_covered(p["value"], rects) >= 0.5)
             v = "right" if hits == 2 else "partial" if hits or _touches(p["name"], rects) or \
                 _touches(p["value"], rects) else "wrong"
         else:
-            v = "right" if _covered(p["text"], rects) >= 0.7 else "partial" if _touches(p["text"], rects) else "wrong"
+            v = "right" if _words_covered(p["words"], rects) >= 0.7 else \
+                "partial" if _touches(p["text"], rects) else "wrong"
         if rank[v] > rank[best]:
             best = v
     return best
@@ -374,7 +384,8 @@ def score(run_dir: Path, out: Path | None, only: set[str] | None) -> None:
         for i, fact in enumerate(facts_by_file[s["file"]]):
             kind, found = truth_for(fact, {cp: ws for cp, ws in clean_by_page.items() if cp in scanned})
             places = [{"page": scan_of_clean[p["page"]],
-                       **{k: to_scan(v, scan_of_clean[p["page"]]) for k, v in p.items() if k != "page"}}
+                       **{k: [to_scan(r, scan_of_clean[p["page"]]) for r in v] if k.endswith("words")
+                          else to_scan(v, scan_of_clean[p["page"]]) for k, v in p.items() if k != "page"}}
                       for p in found if p["page"] in scan_of_clean]
             rec = SimpleNamespace(payload=fact["payload"], provenance={"snippet": fact["snippet"]})
             box = record_to_bbox(rec, tokens)

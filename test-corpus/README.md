@@ -111,7 +111,7 @@ uv run test-corpus/geometry_eval.py score test-corpus/runs/<stamp> --out /tmp/bo
 
 | Verdict | Meaning |
 |---|---|
-| right | The box covers the fact's name and value, or its quoted text. |
+| right | The box covers the fact's name (half its words) and value, or 70% of its quoted text's words. Words are judged one by one, so a name or quote that wraps onto a second line is scored fairly. |
 | partial | The box covers only one of them, or touches them. |
 | wrong | The box is somewhere else. |
 | none | No box. |

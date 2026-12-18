@@ -181,6 +181,11 @@ def _merge_passes(passes: list[list[dict]]) -> list[dict]:
                 after.setdefault(max(left, key=lambda i: kept[i]["bbox"][0]), []).append(word)
             elif right:
                 before.setdefault(min(right, key=lambda i: kept[i]["bbox"][0]), []).append(word)
+            elif (below := _next_below(kept, b)) is not None:
+                # No kept word on its line (a value printed under its label, read only by
+                # this pass): before the nearest kept word below it in its column, so the
+                # page still reads top to bottom — a quote "Height / 5 ft 8 in" needs that.
+                before.setdefault(below, []).append(word)
             else:
                 tail.append(word)
         merged: list[dict] = []
@@ -190,6 +195,19 @@ def _merge_passes(passes: list[list[dict]]) -> list[dict]:
             merged += sorted(after.get(i, []), key=lambda w: w["bbox"][0])
         kept = merged + sorted(tail, key=lambda w: (y_center(w["bbox"]), w["bbox"][0]))
     return kept
+
+
+# A kept word is in a new word's column when their x spans come within this.
+_COLUMN_SLACK = 0.1
+
+
+def _next_below(kept: list[dict], b: list[float]) -> int | None:
+    """The nearest kept word below box ``b`` in its column (x spans overlapping,
+    within _COLUMN_SLACK), or None."""
+    below = [i for i, k in enumerate(kept)
+             if y_center(k["bbox"]) > y_center(b)
+             and k["bbox"][0] < b[2] + _COLUMN_SLACK and b[0] < k["bbox"][2] + _COLUMN_SLACK]
+    return min(below, key=lambda i: (y_center(kept[i]["bbox"]), kept[i]["bbox"][0])) if below else None
 
 
 def _rereads(kept: dict, word: dict) -> bool:

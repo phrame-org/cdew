@@ -174,6 +174,17 @@ class TesseractTests(SimpleTestCase):
         ])
         assert [w["text"] for w in merged] == ["myel0ma", "clonotypes"]
 
+    def test_a_word_alone_on_its_line_keeps_reading_order(self):
+        """Review #158: a value printed under its label and read only by the sparse
+        pass went to the end of the page; it goes before the next word below it in
+        its column, so "Height / 5 ft 8 in" still reads in order."""
+        merged = engines._merge_passes([
+            [self.word("Height", 90.0, 0.40, 0.46, 0.30, 0.32), self.word("Weight", 90.0, 0.40, 0.46, 0.40, 0.42),
+             self.word("Footer", 90.0, 0.05, 0.12, 0.90, 0.92)],
+            [self.word("5", 90.0, 0.40, 0.41, 0.33, 0.35), self.word("ft", 90.0, 0.42, 0.44, 0.33, 0.35)],
+        ])
+        assert [w["text"] for w in merged] == ["Height", "5", "ft", "Weight", "Footer"]
+
     def test_one_pass_keeps_its_own_overlapping_words(self):
         """Only later passes are deduplicated against earlier ones: two words one
         pass reads overlapping (a stamp over a value) both stay."""
