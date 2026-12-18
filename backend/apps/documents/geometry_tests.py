@@ -108,7 +108,8 @@ class BboxMappingTests(TestCase):
         rec = SimpleNamespace(payload={"test_name": "TSH", "value": 0.2}, provenance={"snippet": "0.2", "bbox": None})
         box = record_to_bbox(rec, tokens)
         assert box["page"] == 1  # the data row, not the p2 prose
-        assert [r[0] for r in box["rects"]] == [0.03, 0.20, 0.30]  # TSH · value · range
+        assert [r[0] for r in box["rects"][:3]] == [0.03, 0.20, 0.30]  # TSH · value · range
+        assert all(0.06 <= r[0] < r[2] <= 0.30 for r in box["rects"][3:])  # + the gaps between them, filled
 
     def test_object_typed_fact_anchors_on_its_source_value(self):
         """Object-typed facts (promop alignment P2) name their row in the type's
@@ -246,6 +247,36 @@ class BboxMappingTests(TestCase):
                for i, w in enumerate(["Cortisol", "AM", "1", "Within", "luteal", "range", "3.0", "ng/mg", "Premenopausal"])]
         texts = [t["text"] for t in _data_segment(row, ["cortisol"], {3.0}, set())]
         assert texts == ["Cortisol", "AM", "1", "Within", "luteal", "range", "3.0", "ng/mg"]  # stops after the value
+
+    def test_the_gap_between_name_and_range_is_filled(self):
+        """ZRT reports print the result white on a dark bar, which OCR doesn't read:
+        the box still spans the row from the name through the range, so it covers
+        the result."""
+        from apps.documents.geometry.mapping import _gap_pieces
+
+        name = {"page": 1, "text": "Estradiol", "bbox": [0.05, 0.40, 0.11, 0.42]}
+        rng = {"page": 1, "text": "43-180", "bbox": [0.42, 0.41, 0.47, 0.43]}  # tilted: a bit lower
+        pieces = _gap_pieces([name, rng])
+        assert pieces[0][0] == 0.11 and pieces[-1][2] == 0.42  # from the name to the range, no hole
+        assert all(b[2] - b[0] <= 0.02 + 1e-9 for b in pieces)
+        assert pieces[0][1] < pieces[-1][1]  # following the tilt
+        assert all(a[2] == b[0] for a, b in zip(pieces, pieces[1:]))
+
+    def test_a_narrow_gap_is_left_to_the_ui(self):
+        from apps.documents.geometry.mapping import _gap_pieces
+
+        a = {"page": 1, "text": "Sodium", "bbox": [0.10, 0.4, 0.20, 0.42]}
+        b = {"page": 1, "text": "140", "bbox": [0.21, 0.4, 0.25, 0.42]}
+        assert _gap_pieces([a, b]) == []
+
+    def test_a_number_inside_a_word_is_not_the_value(self):
+        """Document 29: "(vitamins C and B5)" in a page-5 paragraph matched the
+        Progesterone fact's value 5, and the paragraph beat the results row."""
+        from apps.documents.geometry.mapping import _has_fact_value
+
+        assert not _has_fact_value([{"text": "B5)"}], {5.0}, set())
+        assert _has_fact_value([{"text": "<5"}], {5.0}, set())
+        assert _has_fact_value([{"text": "1,104,321"}], {1104321.0}, set())
 
     def test_too_few_lines_to_measure_means_level(self):
         from apps.documents.geometry.mapping import _page_slope

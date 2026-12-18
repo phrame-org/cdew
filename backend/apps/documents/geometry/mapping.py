@@ -18,6 +18,7 @@ Decoupled from parsing: we match against Doc AI tokens (which carry their own
 text), so no fragile char-offset alignment between markitdown and Doc AI.
 """
 import logging
+import math
 import re
 
 from .grid import YBuckets
@@ -38,6 +39,9 @@ _ROW_TOL = 0.012
 # An alphabetic token longer than this, seen after the value, is descriptive
 # prose (e.g. "Premeno-luteal") — the row's data segment ends before it.
 _PROSE_LEN = 5
+# At most this many words between a fact's name and its own value for the box to
+# be stretched to it — a result's text ("High end of luteal range"), not prose.
+_MAX_BETWEEN = 6
 # The name "leads" its row if it starts within this of the row's left edge. A
 # data row opens with the test name in the label column; in a prose summary the
 # same name sits mid-sentence, so this tells the real row from a text mention.
@@ -209,10 +213,17 @@ def _fact_values(payload: dict) -> tuple[set[float], set[str]]:
     return numbers, words
 
 
+# A token that is a number: an optional comparison or sign, then digits with
+# decimal points or thousands separators ("<0.5", "1,104,321", "-2.1").
+_NUMERIC = re.compile(r"[<>=≤≥~±+\-]*\d[\d.,]*")
+
+
 def _has_fact_value(tokens: list[dict], numbers: set[float], words: set[str]) -> bool:
+    """Any token is the fact's value: one of its words, or its number. Only a token
+    that is a number counts as one — "B5" in "vitamins C and B5" is not 5."""
     for t in tokens:
         txt = _norm(t["text"])
-        if txt in words or (numbers and any(ch.isdigit() for ch in txt) and _number(txt) in numbers):
+        if txt in words or (numbers and _NUMERIC.fullmatch(txt) and _number(txt) in numbers):
             return True
     return False
 
@@ -242,7 +253,10 @@ def _data_segment(row: list[dict], name_words: list[str], numbers: set[float] = 
     start = next((i for i, t in enumerate(row) if _norm(t["text"]) in name_words), None)
     if start is None:
         return []
-    own = [i for i, t in enumerate(row) if i > start and _has_fact_value([t], numbers, value_words)]
+    # The fact's own value, when only a few words lie between it and the name: a
+    # result's text, not a sentence that happens to hold the same number.
+    own = [i for i in range(start + 1, min(len(row), start + 2 + len(name_words) + _MAX_BETWEEN))
+           if _has_fact_value([row[i]], numbers, value_words)]
     reach = own[0] if own else start  # the segment runs at least this far
     seg: list[dict] = []
     seen_num = False
@@ -295,8 +309,38 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
             for t in seg:  # a word the OCR merge kept twice is one box
                 if t["bbox"] not in rects:
                     rects.append(t["bbox"])
-            return {"page": page, "rects": rects}
+            return {"page": page, "rects": rects + _gap_pieces(seg)}
     return snippet_to_bbox(snippet, tokens)
+
+
+# Gaps between a row's words wider than this are filled (the review UI already
+# bridges narrower ones), in pieces at most _BAND_STEP wide.
+_MIN_GAP = 0.012
+_BAND_STEP = 0.02
+
+
+def _gap_pieces(seg: list[dict]) -> list[list[float]]:
+    """Boxes that fill the gaps between a row's words, so the fact reads as one
+    band from its name to its last word. The band covers what OCR didn't read in
+    between — a result printed white on a dark bar is the usual case. Each piece's
+    top and bottom are interpolated between the two words it joins, so on a tilted
+    page the band follows the row instead of spilling into the next."""
+    toks = sorted(seg, key=lambda t: t["bbox"][0])
+    pieces = []
+    for a, b in zip(toks, toks[1:]):
+        x0, x1 = a["bbox"][2], b["bbox"][0]
+        if x1 - x0 <= _MIN_GAP:
+            continue
+        n = math.ceil((x1 - x0) / _BAND_STEP)
+        for k in range(n):
+            f = (k + 0.5) / n
+            pieces.append([
+                round(x0 + (x1 - x0) * k / n, 5),
+                round(a["bbox"][1] + (b["bbox"][1] - a["bbox"][1]) * f, 5),
+                round(x0 + (x1 - x0) * (k + 1) / n, 5),
+                round(a["bbox"][3] + (b["bbox"][3] - a["bbox"][3]) * f, 5),
+            ])
+    return pieces
 
 
 def map_record(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None) -> bool:
