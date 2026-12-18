@@ -232,20 +232,26 @@ def _row_has_name(row: list[dict], name_words: list[str]) -> bool:
     return all(any(w == tx or w in tx for tx in texts) for w in name_words)
 
 
-def _data_segment(row: list[dict], name_words: list[str]) -> list[dict]:
+def _data_segment(row: list[dict], name_words: list[str], numbers: set[float] = frozenset(),
+                  value_words: set[str] = frozenset()) -> list[dict]:
     """Tokens from the first name token through the value/range/units, stopping at
-    the first long prose word that follows a numeric token."""
+    the first long prose word that follows a numeric token. The name's own words
+    don't count as that number ("Estrone (E1)", "2-OH-E1"), and the segment always
+    reaches the fact's own value when it is on the row — a result's text can sit
+    between the name and the value ("Below luteal range" on a DUTCH report)."""
     start = next((i for i, t in enumerate(row) if _norm(t["text"]) in name_words), None)
     if start is None:
         return []
+    own = [i for i, t in enumerate(row) if i > start and _has_fact_value([t], numbers, value_words)]
+    reach = own[0] if own else start  # the segment runs at least this far
     seg: list[dict] = []
     seen_num = False
-    for t in row[start:]:
+    for i, t in enumerate(row[start:], start):
         txt = _norm(t["text"])
-        if seen_num and txt.isalpha() and len(txt) > _PROSE_LEN:
+        if i > reach and seen_num and txt.isalpha() and len(txt) > _PROSE_LEN:
             break
         seg.append(t)
-        if any(ch.isdigit() for ch in txt):
+        if txt not in name_words and any(ch.isdigit() for ch in txt):
             seen_num = True
     return seg
 
@@ -267,7 +273,7 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
         for page, row in rows if rows is not None else _rows(tokens):
             if not _row_has_name(row, name_words):
                 continue
-            seg = _data_segment(row, name_words)
+            seg = _data_segment(row, name_words, numbers, value_words)
             if not seg:
                 continue
             # The row that carries the fact's own value wins — a name is also

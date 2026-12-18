@@ -227,6 +227,26 @@ class BboxMappingTests(TestCase):
         box = record_to_bbox(rec, tokens + [dict(tokens[1])])
         assert len(box["rects"]) == len({tuple(r) for r in box["rects"]})
 
+    def test_a_digit_in_the_name_is_not_the_value(self):
+        """DUTCH: "Estrone (E1)" — the E1 used to count as the row's number, so the
+        first long word after it ("luteal") ended the box before the value."""
+        from apps.documents.geometry.mapping import _data_segment
+
+        row = [{"page": 1, "text": w, "bbox": [i * 0.1, 0.5, i * 0.1 + 0.08, 0.51]}
+               for i, w in enumerate(["Estrone", "(E1)", "High", "end", "of", "luteal", "range", "24.01", "ng/mg"])]
+        seg = _data_segment(row, ["estrone", "e1"])
+        assert [t["text"] for t in seg] == [t["text"] for t in row]
+
+    def test_the_segment_reaches_the_facts_own_value(self):
+        """A long word between the name and the value — after a number in the row —
+        no longer ends the box before the fact's value."""
+        from apps.documents.geometry.mapping import _data_segment
+
+        row = [{"page": 1, "text": w, "bbox": [i * 0.1, 0.5, i * 0.1 + 0.08, 0.51]}
+               for i, w in enumerate(["Cortisol", "AM", "1", "Within", "luteal", "range", "3.0", "ng/mg", "Premenopausal"])]
+        texts = [t["text"] for t in _data_segment(row, ["cortisol"], {3.0}, set())]
+        assert texts == ["Cortisol", "AM", "1", "Within", "luteal", "range", "3.0", "ng/mg"]  # stops after the value
+
     def test_too_few_lines_to_measure_means_level(self):
         from apps.documents.geometry.mapping import _page_slope
 
