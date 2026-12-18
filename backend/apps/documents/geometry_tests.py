@@ -384,6 +384,125 @@ class BboxMappingTests(TestCase):
         tokens = self.words_line(0.30, ["2-0H", "ratio"])
         assert snippet_to_bbox("2-OH ratio", tokens) is not None
 
+    def test_a_table_cell_is_found_from_its_row_label_and_column_header(self):
+        """Staging, DUTCH page 3: a pie chart's legend is a small table — "Patient" /
+        "Percentages" wrapped on the left, headers "■2-OH ■4-OH ■16-OH" read as
+        "Mi20H", "M40H", "m16-0H". Each fact is the cell under its own header."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import _rows, record_to_bbox
+
+        def tok(text, x0, y0, x1, y1):
+            return {"page": 3, "text": text, "bbox": [x0, y0, x1, y1]}
+
+        tokens = [
+            tok("Patient", 0.686, 0.839, 0.719, 0.854), tok("Mi20H", 0.752, 0.846, 0.787, 0.853),
+            tok("M40H", 0.799, 0.847, 0.834, 0.854), tok("m16-0H", 0.846, 0.847, 0.887, 0.855),
+            tok("Percentages", 0.686, 0.854, 0.741, 0.863), tok("47.2%", 0.764, 0.857, 0.79, 0.863),
+            tok("15.8%", 0.813, 0.857, 0.838, 0.864), tok("36.9%", 0.859, 0.858, 0.885, 0.864),
+        ]
+        rows = _rows(tokens)
+        for name, value, header, cell in [("2-OH", 47.2, "Mi20H", "47.2%"), ("4-OH", 15.8, "M40H", "15.8%"),
+                                          ("16-OH", 36.9, "m16-0H", "36.9%")]:
+            rec = SimpleNamespace(payload={"measurement_source_value": f"Patient Percentages {name}",
+                                           "value_as_number": value, "value_source_value": f"{value}%"},
+                                  provenance={"snippet": "Patient Percentages 2-OH 4-OH 16-OH 47.2% 15.8% 36.9%",
+                                              "bbox": None})
+            box = record_to_bbox(rec, tokens, rows)
+            boxed = {t["text"] for t in tokens if t["bbox"] in box["rects"]}
+            assert boxed == {"Patient", "Percentages", header, cell}, name
+
+    def test_a_cell_word_is_the_word_or_a_swatch_and_the_word(self):
+        """Review #161: "2-OH" is "Mi20H" (swatch letters) but not "12-OH" (a digit
+        before it) nor "2-OH-E1" (a longer word containing it)."""
+        from apps.documents.geometry.mapping import _cell_word
+
+        def word(text):
+            return {"page": 1, "text": text, "bbox": [0, 0, 0.1, 0.01]}
+
+        assert _cell_word(word("Mi20H"), "2oh") and _cell_word(word("2-OH"), "2oh")
+        assert not _cell_word(word("12-OH"), "2oh") and not _cell_word(word("2-OH-E1"), "2oh")
+
+    def test_a_clean_legend_still_boxes_each_cell(self):
+        """Review #161: with clean headers the quote matches the whole legend; each
+        fact must still get its own cell, not the legend."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        def tok(text, x0, y0, x1, y1):
+            return {"page": 1, "text": text, "bbox": [x0, y0, x1, y1]}
+
+        tokens = [tok("2-OH", 0.75, 0.846, 0.787, 0.853), tok("4-OH", 0.80, 0.847, 0.834, 0.854),
+                  tok("16-OH", 0.846, 0.847, 0.887, 0.855), tok("Patient", 0.686, 0.839, 0.719, 0.854),
+                  tok("Percentages", 0.686, 0.854, 0.741, 0.863), tok("47.2%", 0.764, 0.857, 0.79, 0.863),
+                  tok("15.8%", 0.813, 0.857, 0.838, 0.864), tok("36.9%", 0.859, 0.858, 0.885, 0.864)]
+        rec = SimpleNamespace(payload={"measurement_source_value": "Patient Percentages 4-OH", "value_as_number": 15.8},
+                              provenance={"snippet": "Patient Percentages 2-OH 4-OH 16-OH 47.2% 15.8% 36.9%",
+                                          "bbox": None})
+        boxed = {t["text"] for t in tokens if t["bbox"] in record_to_bbox(rec, tokens)["rects"]}
+        assert boxed == {"Patient", "Percentages", "4-OH", "15.8%"}
+
+    def test_a_unit_word_does_not_anchor_a_cell(self):
+        """Review #161: "mg" of "95 mg/dL" is not the fact's value."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = self.words_line(0.30, ["Fasting"]) + self.words_line(0.33, ["glucose", "mg"])
+        rec = SimpleNamespace(payload={"measurement_source_value": "Fasting glucose", "value_as_number": 95,
+                                       "value_source_value": "95 mg/dL"}, provenance={"snippet": "", "bbox": None})
+        assert record_to_bbox(rec, tokens) is None
+
+    def test_a_header_from_another_column_is_not_taken(self):
+        """Review #161: words above the value count only in its column or the label
+        column to its left — not in a column further right."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.30, ["4-OH"], x0=0.80)
+                  + self.words_line(0.33, ["Percentages", "15.8%"], x0=0.30, step=0.12))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Percentages 4-OH", "value_as_number": 15.8},
+                              provenance={"snippet": "", "bbox": None})
+        assert record_to_bbox(rec, tokens) is None
+
+    def test_a_cell_is_found_by_the_name_without_its_bracket(self):
+        """Review #161: every form of the name is tried, not only the full one."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = self.words_line(0.30, ["2-OH"], x0=0.40) + self.words_line(0.32, ["Patient", "47.2%"], x0=0.30)
+        rec = SimpleNamespace(payload={"measurement_source_value": "Patient 2-OH (Calculated)", "value_as_number": 47.2},
+                              provenance={"snippet": "", "bbox": None})
+        assert record_to_bbox(rec, tokens) is not None
+
+    def test_an_exact_quote_beats_a_table_cell(self):
+        """Review #161: a short quote found exactly is preferred to the cell guess."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        # A cell ("Fasting" / "glucose 95.0") and, elsewhere, the quote exactly ("Glucose 95").
+        tokens = self.words_line(0.20, ["Fasting", "status"]) + self.words_line(0.24, ["glucose", "95.0"]) \
+            + self.words_line(0.60, ["Glucose", "95"], x0=0.5)
+        rec = SimpleNamespace(payload={"measurement_source_value": "Fasting glucose", "value_as_number": 95},
+                              provenance={"snippet": "Glucose 95", "bbox": None})
+        box = record_to_bbox(rec, tokens)
+        assert box["rects"][0] == tokens[4]["bbox"]
+
+    def test_a_table_cell_needs_the_facts_value(self):
+        """Without its own value on the page, scattered name words are not a cell."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = self.words_line(0.30, ["Patient", "notes"]) + self.words_line(0.33, ["Percentages", "12.0%"])
+        rec = SimpleNamespace(payload={"measurement_source_value": "Patient Percentages 2-OH", "value_as_number": 47.2},
+                              provenance={"snippet": "", "bbox": None})
+        assert record_to_bbox(rec, tokens) is None
+
     def test_a_qualifier_or_unit_in_brackets_is_not_an_abbreviation(self):
         """Review #157: "(Calculated)" or "(mg/dL)" would match many rows."""
         from apps.documents.geometry.mapping import _name_variants
