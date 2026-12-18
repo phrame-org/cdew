@@ -56,6 +56,7 @@ settings.configure(  # what engines.py reads — the defaults in config/settings
 
 from apps.documents.geometry import engines  # noqa: E402
 from apps.documents.geometry.mapping import (  # noqa: E402
+    _NUMERIC,
     _fact_values,
     _has_fact_value,
     _name_words,
@@ -219,10 +220,10 @@ def truth_for(fact: dict, clean_pages: dict[int, list[dict]]) -> tuple[str, list
     numbers, value_words = _fact_values(payload)
 
     def is_value(text: str) -> bool:
-        # A numeric value matches only that number, so a unit word can't stand in for it.
+        # A numeric value matches only a token that is that number, so a unit word
+        # can't stand in for it, nor a word with a digit in it ("B5").
         if numbers:
-            n = _number(_norm(text)) if any(c.isdigit() for c in text) else None
-            return n in numbers
+            return bool(_NUMERIC.fullmatch(_norm(text))) and _number(_norm(text)) in numbers
         return _has_fact_value([{"text": text}], numbers, value_words)
 
     places = []

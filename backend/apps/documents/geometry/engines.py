@@ -129,11 +129,20 @@ def _tesseract_words(pytesseract, image, config: str) -> list[dict]:
 
 
 # A later pass's word overlapping an earlier one by more than this (intersection
-# over union) is that word read again, not a new one.
+# over union) is that word read again, not a new one. Inside a guess (_LOW_CONF),
+# so is a word lying mostly inside it (_INSIDE of its own area).
 _SAME_WORD_IOU = 0.3
-# A reading replaces the earlier one only when about as wide — the same word —
-# never a fragment of it ("Proges" for "Progesterone").
+_INSIDE = 0.5
+# A reading replaces the earlier one when about as wide — the same word.
 _SAME_WIDTH = (0.75, 1.33)
+# Tesseract's confidence (0–100) under which a reading is a guess. Later words
+# inside a guess replace it when they cover it (_COVER of its width) and are each
+# more confident: "cenatbesceleced", conf 0, read by the sparse pass as
+# "clonotypes" "detected", 91 and 96. Inside a confident word, narrower readings
+# are fragments of it and are dropped ("Proges" "terone" in "Progesterone").
+_LOW_CONF = 50
+_COVER = 0.8
+_WITHIN = 0.8  # of a replacing word's own area inside the guess
 
 
 def _merge_passes(passes: list[list[dict]]) -> list[dict]:
@@ -144,11 +153,10 @@ def _merge_passes(passes: list[list[dict]]) -> list[dict]:
     boxed right.)
 
     Each later pass is compared with what the earlier ones kept, never with
-    itself, so two distinct words one pass reads overlapping both stay. A later
-    word overlapping a kept one is that word read again: it replaces it only when
-    more confident and about as wide, else it's dropped. A new word goes right
-    after the kept word to its left on its line, so a run of words still reads
-    in order (snippet matching needs that)."""
+    itself, so two distinct words one pass reads overlapping both stay. Later
+    words overlapping a kept word are that word read again (_reread). A new word
+    goes right after the kept word to its left on its line, so a run of words
+    still reads in order (snippet matching needs that)."""
     if not passes:
         return []
     kept = list(passes[0])
@@ -156,14 +164,14 @@ def _merge_passes(passes: list[list[dict]]) -> list[dict]:
         grid = YBuckets([k["bbox"] for k in kept])
         after: dict[int, list[dict]] = {}   # new words to put after kept[i]…
         before: dict[int, list[dict]] = {}  # …or before it, with no word to their left
+        again: dict[int, list[dict]] = {}   # later readings of kept[i]
         tail: list[dict] = []
         for word in words:
             b = word["bbox"]
             near = grid.near(b[1], b[3])
-            same = max(near, key=lambda i: _iou(kept[i]["bbox"], b), default=None)
-            if same is not None and _iou(kept[same]["bbox"], b) > _SAME_WORD_IOU:
-                if word["conf"] > kept[same]["conf"] and _similar_width(kept[same]["bbox"], b):
-                    kept[same] = word
+            same = max(near, key=lambda i: _intersection(kept[i]["bbox"], b), default=None)
+            if same is not None and _rereads(kept[same], word):
+                again.setdefault(same, []).append(word)
                 continue
             h = b[3] - b[1]
             line = [i for i in near if abs(y_center(kept[i]["bbox"]) - y_center(b)) < h / 2]
@@ -178,10 +186,56 @@ def _merge_passes(passes: list[list[dict]]) -> list[dict]:
         merged: list[dict] = []
         for i, k in enumerate(kept):
             merged += sorted(before.get(i, []), key=lambda w: w["bbox"][0])
-            merged.append(k)
+            merged += _reread(k, again.get(i, []))
             merged += sorted(after.get(i, []), key=lambda w: w["bbox"][0])
         kept = merged + sorted(tail, key=lambda w: (y_center(w["bbox"]), w["bbox"][0]))
     return kept
+
+
+def _rereads(kept: dict, word: dict) -> bool:
+    """Is a later pass's ``word`` a reading of the ``kept`` one (or of part of it)?
+    It overlaps it closely; or ``kept`` is a guess and ``word`` lies mostly inside
+    it. A word inside a confident one is left to stand as a new word: a joined
+    token ("Glucose:95") keeps the separate words found in it ("95")."""
+    a, b = kept["bbox"], word["bbox"]
+    if _iou(a, b) > _SAME_WORD_IOU:
+        return True
+    return kept["conf"] < _LOW_CONF and _intersection(a, b) > _INSIDE * _area(b)
+
+
+def _reread(word: dict, readings: list[dict]) -> list[dict]:
+    """A kept word, or what replaces it given a later pass's readings of it:
+    - the most confident reading about as wide, when more confident than the word
+      (a stray "|" or "," read inside it doesn't stop that);
+    - all the readings, when the word is a guess (_LOW_CONF), each reading is more
+      confident and lies within it, and together they cover most of it (_COVER) —
+      a garbled run the later pass read word by word;
+    - else the word: narrower readings are fragments of it ("Proges"), and a wide
+      one that runs into the next word would repeat that word's text."""
+    same = [r for r in readings if _similar_width(word["bbox"], r["bbox"])]
+    if same:
+        best = max(same, key=lambda r: r["conf"])
+        return [best if best["conf"] > word["conf"] else word]
+    if (readings and word["conf"] < _LOW_CONF
+            and all(r["conf"] > word["conf"] for r in readings)
+            and all(_intersection(word["bbox"], r["bbox"]) >= _WITHIN * _area(r["bbox"]) for r in readings)
+            and _width_covered(word["bbox"], [r["bbox"] for r in readings]) >= _COVER):
+        return sorted(readings, key=lambda r: r["bbox"][0])
+    return [word]
+
+
+def _width_covered(box: list[float], parts: list[list[float]]) -> float:
+    """The share of ``box``'s width that ``parts`` cover (their union, along x)."""
+    width = box[2] - box[0]
+    if width <= 0:
+        return 0.0
+    spans = sorted((max(box[0], p[0]), min(box[2], p[2])) for p in parts)
+    covered, end = 0.0, box[0]
+    for x0, x1 in spans:
+        if x1 > max(x0, end):
+            covered += x1 - max(x0, end)
+            end = x1
+    return covered / width
 
 
 def _similar_width(a: list[float], b: list[float]) -> bool:
@@ -189,9 +243,17 @@ def _similar_width(a: list[float], b: list[float]) -> bool:
     return wa > 0 and _SAME_WIDTH[0] <= wb / wa <= _SAME_WIDTH[1]
 
 
+def _area(b: list[float]) -> float:
+    return max(0.0, b[2] - b[0]) * max(0.0, b[3] - b[1])
+
+
+def _intersection(a: list[float], b: list[float]) -> float:
+    return max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+
+
 def _iou(a: list[float], b: list[float]) -> float:
-    inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
-    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    inter = _intersection(a, b)
+    union = _area(a) + _area(b) - inter
     return inter / union if union > 0 else 0.0
 
 

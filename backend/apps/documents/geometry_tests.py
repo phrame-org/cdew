@@ -108,7 +108,8 @@ class BboxMappingTests(TestCase):
         rec = SimpleNamespace(payload={"test_name": "TSH", "value": 0.2}, provenance={"snippet": "0.2", "bbox": None})
         box = record_to_bbox(rec, tokens)
         assert box["page"] == 1  # the data row, not the p2 prose
-        assert [r[0] for r in box["rects"]] == [0.03, 0.20, 0.30]  # TSH · value · range
+        assert [r[0] for r in box["rects"][:3]] == [0.03, 0.20, 0.30]  # TSH · value · range
+        assert all(0.06 <= r[0] < r[2] <= 0.30 for r in box["rects"][3:])  # + the gaps between them, filled
 
     def test_object_typed_fact_anchors_on_its_source_value(self):
         """Object-typed facts (promop alignment P2) name their row in the type's
@@ -226,6 +227,101 @@ class BboxMappingTests(TestCase):
                               provenance={"snippet": "", "bbox": None})
         box = record_to_bbox(rec, tokens + [dict(tokens[1])])
         assert len(box["rects"]) == len({tuple(r) for r in box["rects"]})
+
+    def test_a_digit_in_the_name_is_not_the_value(self):
+        """DUTCH: "Estrone (E1)" — the E1 used to count as the row's number, so the
+        first long word after it ("luteal") ended the box before the value."""
+        from apps.documents.geometry.mapping import _data_segment
+
+        row = [{"page": 1, "text": w, "bbox": [i * 0.1, 0.5, i * 0.1 + 0.08, 0.51]}
+               for i, w in enumerate(["Estrone", "(E1)", "High", "end", "of", "luteal", "range", "24.01", "ng/mg"])]
+        seg = _data_segment(row, ["estrone", "e1"], set(), set())
+        assert [t["text"] for t in seg] == [t["text"] for t in row]
+
+    def test_the_segment_reaches_the_facts_own_value(self):
+        """A long word between the name and the value — after a number in the row —
+        no longer ends the box before the fact's value."""
+        from apps.documents.geometry.mapping import _data_segment
+
+        row = [{"page": 1, "text": w, "bbox": [i * 0.1, 0.5, i * 0.1 + 0.08, 0.51]}
+               for i, w in enumerate(["Cortisol", "AM", "1", "Within", "luteal", "range", "3.0", "ng/mg", "Premenopausal"])]
+        texts = [t["text"] for t in _data_segment(row, ["cortisol"], {3.0}, set())]
+        assert texts == ["Cortisol", "AM", "1", "Within", "luteal", "range", "3.0", "ng/mg"]  # stops after the value
+
+    def test_the_gap_between_name_and_range_is_filled(self):
+        """ZRT reports print the result white on a dark bar, which OCR doesn't read:
+        the box still spans the row from the name through the range, so it covers
+        the result."""
+        from apps.documents.geometry.mapping import _gap_pieces
+
+        name = {"page": 1, "text": "Estradiol", "bbox": [0.05, 0.40, 0.11, 0.42]}
+        rng = {"page": 1, "text": "43-180", "bbox": [0.42, 0.41, 0.47, 0.43]}  # tilted: a bit lower
+        pieces = _gap_pieces([name, rng])
+        assert pieces[0][0] == 0.11 and pieces[-1][2] == 0.42  # from the name to the range, no hole
+        assert all(b[2] - b[0] <= 0.02 + 1e-9 for b in pieces)
+        assert pieces[0][1] < pieces[-1][1]  # following the tilt
+        assert all(a[2] == b[0] for a, b in zip(pieces, pieces[1:]))
+
+    def test_a_narrow_gap_is_left_to_the_ui(self):
+        from apps.documents.geometry.mapping import _gap_pieces
+
+        a = {"page": 1, "text": "Sodium", "bbox": [0.10, 0.4, 0.20, 0.42]}
+        b = {"page": 1, "text": "140", "bbox": [0.21, 0.4, 0.25, 0.42]}
+        assert _gap_pieces([a, b]) == []
+
+    def test_a_number_inside_a_word_is_not_the_value(self):
+        """Document 29: "(vitamins C and B5)" in a page-5 paragraph matched the
+        Progesterone fact's value 5, and the paragraph beat the results row."""
+        from apps.documents.geometry.mapping import _has_fact_value
+
+        assert not _has_fact_value([{"text": "B5)"}], {5.0}, set())
+        assert not _has_fact_value([{"text": "2-OH-E1"}], {2.0}, set())
+        assert _has_fact_value([{"text": "<5"}], {5.0}, set())
+        assert _has_fact_value([{"text": "1,104,321"}], {1104321.0}, set())
+
+    def test_a_flag_letter_is_not_the_value(self):
+        """Document 29: FSH "15 H" — an "H" in a page-5 sentence passed for the value
+        and pulled the box onto the sentence."""
+        from apps.documents.geometry.mapping import _fact_values
+
+        numbers, words = _fact_values({"value_source_value": "15 H", "value_as_number": 15})
+        assert numbers == {15.0} and "h" not in words
+
+    def test_a_value_with_a_flag_or_unit_glued_on_is_the_value(self):
+        """Review #156: OCR often joins the H/L flag or the unit to the result."""
+        from apps.documents.geometry.mapping import _has_fact_value
+
+        for text, value in [("105H", 105.0), ("0.2L", 0.2), ("12.3*", 12.3), ("140mmol/L", 140.0)]:
+            assert _has_fact_value([{"text": text}], {value}, set()), text
+
+    def test_the_value_is_reached_across_six_words_not_seven(self):
+        from apps.documents.geometry.mapping import _data_segment
+
+        def row(between):
+            """The name, then ``between`` words — a number first, so a long word
+            after it ends the box unless the value is within reach — then the value."""
+            words = ["Cortisol", "1", *["Within"] * (between - 1), "3.0", "ng/mg"]
+            return [{"page": 1, "text": w, "bbox": [i * 0.05, 0.5, i * 0.05 + 0.04, 0.51]} for i, w in enumerate(words)]
+
+        assert [t["text"] for t in _data_segment(row(6), ["cortisol"], {3.0}, set())][-2:] == ["3.0", "ng/mg"]
+        assert [t["text"] for t in _data_segment(row(7), ["cortisol"], {3.0}, set())] == ["Cortisol", "1"]
+
+    def test_a_joined_label_and_value_starts_the_box(self):
+        """Review #156: OCR read "Glucose:95" as one token; the box starts there."""
+        from apps.documents.geometry.mapping import _data_segment
+
+        row = [{"page": 1, "text": w, "bbox": [i * 0.1, 0.5, i * 0.1 + 0.08, 0.51]}
+               for i, w in enumerate(["Glucose:95", "70-99", "mg/dL"])]
+        assert [t["text"] for t in _data_segment(row, ["glucose"], {95.0}, set())] == ["Glucose:95", "70-99", "mg/dL"]
+
+    def test_a_gutter_is_not_filled(self):
+        """Review #156: a gap wider than a third of the page is a gutter between
+        columns, not a cell of the fact's row."""
+        from apps.documents.geometry.mapping import _gap_pieces
+
+        a = {"page": 1, "text": "TSH", "bbox": [0.05, 0.4, 0.10, 0.42]}
+        b = {"page": 1, "text": "0.2", "bbox": [0.55, 0.4, 0.60, 0.42]}
+        assert _gap_pieces([a, b]) == []
 
     def test_too_few_lines_to_measure_means_level(self):
         from apps.documents.geometry.mapping import _page_slope
