@@ -90,6 +90,43 @@ uv run test-corpus/score.py                                             # scorec
 Runs land in `test-corpus/runs/<stamp>/` (git-ignored): `results.json`, `scorecard.md`, `scorecard.json`.
 A new `--tag` uploads fresh documents; reusing one hits dedup and re-reads the earlier results.
 
+### Fact boxes on scans and photos
+
+`geometry_eval.py` scores where the Document view boxes each fact on the 15 scans and photos.
+The plan it supports is [`docs/scan-boxes-plan.md`](../docs/scan-boxes-plan.md).
+
+**How it works:**
+- **True positions.** Each scan is matched to the clean PDF it was made from, so each fact's true
+  position on the scan is known.
+- **Boxes under test.** They come from the backend's own Tesseract engine and fact-to-box mapping,
+  run locally on the original file.
+- **Requirement:** `tesseract` must be installed locally.
+
+```sh
+uv run test-corpus/geometry_eval.py fetch test-corpus/runs/<stamp>    # staging's facts → facts.json
+uv run test-corpus/geometry_eval.py score test-corpus/runs/<stamp> --out /tmp/boxes [--only 29,31]
+```
+
+**Verdicts.** Each fact gets one of these:
+
+| Verdict | Meaning |
+|---|---|
+| right | The box covers the fact's name and value, or its quoted text. |
+| partial | The box covers only one of them, or touches them. |
+| wrong | The box is somewhere else. |
+| none | No box. |
+| no truth | The fact's position on the clean PDF isn't known. Not scored. |
+
+**Pages.** With `--out`, every page is drawn with the true positions in green and the boxes colored
+by verdict:
+- blue: right;
+- orange: partial;
+- red: wrong;
+- grey: no truth.
+
+**Limitation:** a box is scored by the area it covers. A box made of stray marks that happens to
+cover the value counts as right; this happens with the bar graphs in document 29.
+
 ## Using it with test sets
 
 - **Classifier:** add the documents to the classifier's test set and set Expected to `expected_types`

@@ -1,0 +1,151 @@
+# Fact boxes on scans and photos: plan
+
+**Goal:** a reviewer opening a scan or a photo in the Document view sees each fact boxed on its
+source row, name through value. There are four options to get there. We try them one at a time and
+measure each the same way, then keep what works best. This plan covers measuring (step 0) and the
+first option (step 1). The others are planned once step 1 is measured.
+
+## Where we are (2026-12-17, run r3 on staging)
+
+Geometry for a scan or photo comes from Tesseract (`documents/geometry/engines.py`). A fact's box
+comes from `documents/geometry/mapping.py`, which works in these steps:
+
+1. Find the fact's name in a row of OCR words.
+2. Box that row's words from the name through the value, units and range.
+3. If no row matches, fall back to the quoted text (the snippet).
+
+On the corpus's 15 scans and photos, 256 facts:
+
+| | Facts |
+|---|---|
+| Get a box | 232 |
+| Box includes the fact's value | 113 |
+| Photo 31: box / box with value | 5 / 0 of 13 |
+
+The boxes on scans matter more than on text documents. On scans the extractor reads the image
+itself, and most facts' quotes aren't in the parsed text (`grounding = image`, offsets `0, 0`), so
+the Text view can't highlight them. The box is the reviewer's only pointer to the source.
+
+**Why boxes fail** (seen on page images with the boxes drawn on):
+
+- **Tesseract can't read the page.** On photo 31 it read 81 words: none of the result values or
+  units, and few test names. 8 of 13 facts get no box. Its `--psm 6` mode reads 25 of 26 expected
+  words on that photo. Across all 15 documents, though, it only takes boxes with their value from
+  113 to about 124, and some documents get worse.
+- **Tilt splits rows.** `_rows` groups words by height on the page, within half a word's height.
+  On a page tilted 2–3°, a row's name on the left and its value on the right fall into different
+  groups, so the box stops at the name.
+- **Values Tesseract can't see.** Document 29 prints its results as white text on dark bars.
+  Tesseract doesn't read them and boxes bits of the bar instead.
+- **A passing mention wins.** On photo 31, Estrone (E1) is boxed on the footnote "Estrone (E1)
+  performed at Sonic Reference Laboratory…", because its own row was never found.
+
+## Step 0: a way to tell right boxes from wrong ones
+
+Today's numbers only say whether a box exists. They can't tell a right box from a wrong one: the
+Estrone footnote box counts as boxed. Each later step needs a true answer to compare against.
+
+- **Where the true positions come from.** Every corpus scan or photo is a clean PDF that was
+  rendered, then tilted, blurred and saved as an image (`generate.py: scanify`).
+  - Documents 23–30 have their clean twin in the corpus.
+  - Photo 31 is a photo of document 30's first page.
+  - For 02, 07, 09, 11, 19 and 22, `build_pdf(doc)` rebuilds the clean PDF.
+
+  The clean PDF's text layer gives exact word positions. The script works out each scan page's
+  rotation, scale and offset from words found in both versions, then carries each fact's true
+  position onto the scan.
+- **What counts as a fact's true position.**
+  - For a lab-style row: the test name and the result value.
+  - For a prose fact (consent, proxy): the quoted text.
+
+  A fact whose position can't be pinned down without doubt is left out and listed.
+- **Checked once by hand.** The true positions are drawn on every page and checked by eye before
+  any score is trusted.
+- **The script,** `test-corpus/geometry_eval.py`, runs locally: the same Tesseract and the real
+  matching code, against a snapshot of staging's facts. No API cost, and staging isn't touched. For
+  each document and in total, it counts facts whose box is:
+
+  | Score | Meaning |
+  |---|---|
+  | right | covers the name and the value |
+  | name only | what most boxes do today |
+  | wrong place | misses the fact's row |
+  | none | no box |
+
+  It also writes each page with the boxes and the true positions drawn on, to a directory given on
+  the command line.
+
+### Baseline (2026-12-17, run r3 facts, Tesseract 5.5.1)
+
+Every scan page lined up with its clean original (at least 14 words agreeing). The true positions
+were checked by eye on documents 07, 19, 29 and 31.
+
+| Document | Facts | Right | Partial | Wrong | None | No truth |
+|---|---|---|---|---|---|---|
+| 02 SPEP scan | 14 | 7 | 6 | 0 | 1 | 0 |
+| 07 NGS scan | 11 | 3 | 3 | 4 | 0 | 1 |
+| 09 MRD photo | 5 | 4 | 0 | 0 | 1 | 0 |
+| 11 bone marrow scan | 20 | 10 | 9 | 1 | 0 | 0 |
+| 19 proxy scan | 5 | 2 | 1 | 2 | 0 | 0 |
+| 22 CBC photo | 6 | 6 | 0 | 0 | 0 | 0 |
+| 23 hormones scan | 14 | 8 | 6 | 0 | 0 | 0 |
+| 24 male panel scan | 12 | 8 | 1 | 1 | 2 | 0 |
+| 25 cortisol scan | 18 | 8 | 5 | 1 | 4 | 0 |
+| 26 metabolic scan | 15 | 14 | 0 | 0 | 1 | 0 |
+| 27 DUTCH scan | 61 | 26 | 25 | 2 | 0 | 8 |
+| 28 ZRT blood scan | 23 | 1 | 17 | 4 | 0 | 1 |
+| 29 ZRT serum scan | 26 | 4 | 20 | 1 | 0 | 1 |
+| 30 SpectraCell scan | 13 | 4 | 9 | 0 | 0 | 0 |
+| 31 SpectraCell photo | 13 | 0 | 4 | 1 | 8 | 0 |
+| **Total** | **256** | **105** | **106** | **17** | **17** | **11** |
+
+**Right: 105 of 245 (42.9%).** Partial boxes, nearly all name-only, are as common as right ones;
+that is step 1's main target.
+
+Other findings:
+- The wrong boxes are mostly a fact boxed on a heading that mentions it instead of its own
+  sentence. On 07 that's "ATM, BIRC3, BTK, PLCG2" in a heading; on 19 it's the "Health Care Proxy"
+  title.
+- Scoring is by area, so on 29 a box made of bar-graph fragments that happens to cover the value
+  counts as right.
+
+## Step 1: find boxes better, one change at a time
+
+Each change is a separate commit. After each one we compare the scores and the drawn pages before
+the next. Anything that doesn't help is dropped.
+
+| | Change | Fixes | Where |
+|---|---|---|---|
+| 1a | **Tesseract mode and image cleanup.** Try `--psm 6` / `--psm 11`, two passes merged, and more contrast for light text. | Photo 31's missing words | `geometry/engines.py` |
+| 1b | **Rows that follow the page's tilt.** Measure the tilt from the found words, and group rows along it instead of by height alone. | Rows split on tilted pages | `geometry/mapping.py` |
+| 1c | **Box the whole row, name to value.** If the value wasn't read, extend the box to where the row's value column ends, taken from the neighbouring rows. On a tilted page, draw the box as a few short boxes along the slope so it doesn't cover the next row. | Name-only boxes | `mapping.py` |
+| 1d | **Allow OCR typos.** A one-letter mistake or a look-alike (`l`/`1`, `O`/`0`) in a name still matches. | Facts missed over one misread letter | `mapping.py` |
+| 1e | **Prefer a table row over a passing mention,** only if that's still a problem after 1b–1d. | Boxes in the wrong place | `mapping.py` |
+
+### Shipping step 1
+
+- **One PR** with the changes that were kept, plus tests for each rule. The tests use made-up word
+  positions, as `geometry_engine_tests.py` does.
+- **Existing facts keep their old boxes** until those boxes are recomputed. A management command,
+  `remap_bboxes`, recomputes them from the stored OCR words, which covers 1b–1e. If 1a is kept, it
+  also reruns OCR. On staging, it is run from Render's shell.
+- **Checked on staging** with photo 31 (`/review/128`) and document 29.
+
+Staging's Tesseract comes from Debian and may be a different version from a local one (5.5.1 here),
+so the scores on staging can differ a little from the local ones.
+
+## Later steps
+
+Each is measured with the step 0 script, so all four options compare the same way.
+
+2. **Tesseract tuning on its own:** folded into 1a.
+3. **Google Document AI.** Its OCR is much stronger on photos, tables and white-on-dark text, and it
+   returns words in the same format as Tesseract (`geometry/docai.py`). To try it:
+   - Put `docai` before `tesseract` in `GEOMETRY_ENGINES`. Tesseract handles every scan, so today
+     Document AI never runs.
+   - Set `DOCAI_ENABLED` and a processor id.
+   - It sends PHI to Google: the processor (`ht-phr`) is configured as covered by a BAA, but whether
+     staging may use it has to be decided first.
+4. **Boxes from the extraction model.** The model that already reads the scan returns a box for each
+   fact, with no OCR involved. How precise its boxes are on a dense table is unknown, so this starts
+   as a trial on the corpus.
