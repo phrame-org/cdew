@@ -72,9 +72,10 @@ def _wordlike(text: str) -> bool:
 
 def snippet_to_bbox(snippet: str, tokens: list[dict]) -> dict | None:
     """Find a contiguous run of tokens matching the snippet's words on one page,
-    ignoring punctuation-only tokens on both sides (OCR noise). Returns
-    ``{"page": n, "rects": [[x0,y0,x1,y1], …]}`` (normalized) or None."""
-    words = [w for w in (_norm(w) for w in (snippet or "").split()) if w and _wordlike(w)]
+    ignoring punctuation-only tokens on both sides (OCR noise), and OCR
+    look-alikes (_fold). Returns ``{"page": n, "rects": [[x0,y0,x1,y1], …]}``
+    (normalized) or None."""
+    words = [_fold(w) for w in (_norm(w) for w in (snippet or "").split()) if w and _wordlike(w)]
     if not words:
         return None
 
@@ -85,7 +86,7 @@ def snippet_to_bbox(snippet: str, tokens: list[dict]) -> dict | None:
 
     n = len(words)
     for page, toks in by_page.items():
-        texts = [_norm(t["text"]) for t in toks]
+        texts = [_fold(_norm(t["text"])) for t in toks]
         for start in range(len(texts) - n + 1):
             if texts[start : start + n] == words:
                 return {"page": page, "rects": [toks[start + k]["bbox"] for k in range(n)]}
@@ -104,13 +105,30 @@ _QUOTE_MIN_WORDS = 3
 _QUOTE_BETTER = 0.25
 
 
+# Characters OCR confuses, folded to one so a misread still matches: "2-0H" is
+# "2-OH" (DUTCH scan), "Ca1cium" is "Calcium". Applied to both sides of a word
+# comparison — names and quotes — and only to a word with a letter in it: a
+# number stays a number ("15" must not become "ls", the folded "is"; "8" must not
+# become a name's "b").
+_LOOKALIKE = str.maketrans({"0": "o", "1": "l", "i": "l", "|": "l", "5": "s", "8": "b"})
+
+
+def _fold(word: str) -> str:
+    return word.translate(_LOOKALIKE) if any(ch.isalpha() for ch in word) else word
+
+
 def _quote_words(snippet: str) -> list[str]:
-    return [w for w in _words(snippet) if _wordlike(w)]
+    """The quote's words, normalized and folded (_fold)."""
+    return [_fold(w) for w in _words(snippet) if _wordlike(w)]
 
 
 def _subwords(tokens: list[dict]) -> list[tuple[str, dict]]:
-    """Each token's normalized words (split like _words), with the token."""
-    return [(w, t) for t in tokens for w in _words(t["text"]) if _wordlike(w)]
+    """Each token's normalized, folded words (split like _words), with the token."""
+    return [(_fold(w), t) for t in tokens for w in _words(t["text"]) if _wordlike(w)]
+
+
+def _token_words(token: dict) -> set[str]:
+    return {_fold(w) for w in _words(token["text"])}
 
 
 QuoteIndex = dict[int, tuple[list[tuple[str, dict]], dict[str, list[int]]]]
@@ -352,7 +370,7 @@ def _name_variants(payload: dict) -> list[tuple[list[str], bool]]:
     variants: list[tuple[list[str], bool]] = []
 
     def add(text: str, needs_value: bool = False) -> None:
-        words = [w for w in _words(text) if _wordlike(w)]
+        words = [_fold(w) for w in _words(text) if _wordlike(w)]  # compared folded, as OCR may misread
         if words and all(words != v for v, _ in variants):
             variants.append((words, needs_value))
 
@@ -370,9 +388,17 @@ def _name_variants(payload: dict) -> list[tuple[list[str], bool]]:
 
 def _row_has_name(row: list[dict], name_words: list[str]) -> bool:
     """Every name word appears in the row (as a token or a token substring —
-    forgiving of Doc AI splitting or joining punctuation)."""
-    texts = [_norm(t["text"]) for t in row]
-    return all(any(w == tx or w in tx for tx in texts) for w in name_words)
+    forgiving of Doc AI splitting or joining punctuation). A word of one or two
+    characters must be a whole word of a token ("pg" of "Pg/E2"), not just inside
+    one: "2" of "Cortisol 2" is inside "2.0", and a short word is inside almost
+    anything. Both sides are folded (_fold)."""
+    texts = [_fold(_norm(t["text"])) for t in row]
+    whole = {w for w, _ in _subwords(row)} | set(texts)
+    return all(w in whole or (len(w) > _SHORT_NAME_WORD and any(w in tx for tx in texts))
+               for w in map(_fold, name_words))
+
+
+_SHORT_NAME_WORD = 2
 
 
 def _data_segment(row: list[dict], name_words: list[str], numbers: AbstractSet[float],
@@ -386,13 +412,15 @@ def _data_segment(row: list[dict], name_words: list[str], numbers: AbstractSet[f
     # The name starts at a token that is one of its words, or that begins with the
     # first one when that word is long enough to be distinctive — OCR joins a
     # label and its value ("Glucose:95").
+    name_words = [_fold(w) for w in name_words]  # compared folded (idempotent), as OCR may misread
     lead = name_words[0] if name_words and len(name_words[0]) >= 4 else None
-    start = next((i for i, t in enumerate(row) if _norm(t["text"]) in name_words
-                  or (lead and _norm(t["text"]).startswith(lead))), None)
+    folded = [_fold(_norm(t["text"])) for t in row]
+    start = next((i for i, f in enumerate(folded) if f in name_words or (lead and f.startswith(lead))), None)
     if start is None:
         return []
-    name_end = start  # the name's last token
-    while name_end + 1 < len(row) and _norm(row[name_end + 1]["text"]) in name_words:
+    name_end = start  # the name's last token — never a number, which is the value
+    while (name_end + 1 < len(row) and folded[name_end + 1] in name_words
+           and not _NUMERIC.fullmatch(_norm(row[name_end + 1]["text"]))):
         name_end += 1
     own = [i for i in range(name_end + 1, min(len(row), name_end + 2 + _MAX_BETWEEN))
            if _has_fact_value([row[i]], numbers, value_words)]
@@ -404,7 +432,7 @@ def _data_segment(row: list[dict], name_words: list[str], numbers: AbstractSet[f
         if i > reach and seen_num and txt.isalpha() and len(txt) > _PROSE_LEN:
             break
         seg.append(t)
-        if txt not in name_words and any(ch.isdigit() for ch in txt):
+        if folded[i] not in name_words and any(ch.isdigit() for ch in txt):
             seen_num = True
     return seg
 
@@ -475,7 +503,7 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
 
 
 # Words too common to tell one row from another by the quote they share.
-_COMMON = frozenset("a an and are as at be by for from in is it of on or the to was were with".split())
+_COMMON = frozenset(_fold(w) for w in "a an and are as at be by for from in is it of on or the to was were with".split())
 
 
 def _share_found(qwords: list[str], tokens: list[dict]) -> float:
@@ -496,6 +524,7 @@ def _through_quote(row: list[dict], seg: list[dict], qwords: list[str]) -> list[
     column, can't stretch it."""
     if not qwords or not seg:
         return seg
+    qwords = [_fold(w) for w in qwords]  # idempotent: callers may pass them folded or not
     at = [i for i, t in enumerate(row) if any(t is s for s in seg)]
     first, end = min(at), max(at)
     have = {w for w, _ in _subwords(seg)}
@@ -506,7 +535,7 @@ def _through_quote(row: list[dict], seg: list[dict], qwords: list[str]) -> list[
     # Back from the quote's word the segment starts with — not merely the
     # quote's first word the segment holds: a word can recur ("No variants …
     # (no BTK-inhibitor …").
-    head = set(_words(seg[0]["text"]))
+    head = _token_words(seg[0])
     k0 = next((j for j, w in enumerate(qwords) if w in head), None)
     start = _follow(row, qwords, first, k0, -1) if k0 is not None else first
     return row[start:first] + seg + row[end + 1 : last + 1]
@@ -521,7 +550,7 @@ def _follow(row: list[dict], qwords: list[str], i0: int, k: int, step: int) -> i
         left, right = (row[i - 1], row[i]) if step > 0 else (row[i], row[i + 1])
         if right["bbox"][0] - left["bbox"][2] > _MAX_GAP:
             break
-        words = set(_words(row[i]["text"]))
+        words = _token_words(row[i])
         window = range(k + step, k + step * (2 + _QUOTE_SKIP), step)
         nxt = next((j for j in window if 0 <= j < len(qwords) and qwords[j] in words), None)
         if nxt is None:

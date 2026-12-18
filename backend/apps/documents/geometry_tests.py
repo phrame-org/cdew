@@ -318,18 +318,71 @@ class BboxMappingTests(TestCase):
         """The forms a name may take on the page: in full; without its bracket; the
         abbreviation alone; the first two words of a longer name (a wrapped cell's
         first line) — that one only on a row holding the fact's value."""
-        from apps.documents.geometry.mapping import _name_variants
+        from apps.documents.geometry.mapping import _fold, _name_variants
 
         def variants(name):
             return _name_variants({"measurement_source_value": name})
 
-        assert variants("Follicle stimulating hormone (FSH)") == [
-            (["follicle", "stimulating", "hormone", "fsh"], False), (["follicle", "stimulating", "hormone"], False),
-            (["fsh"], False), (["follicle", "stimulating"], True)]
-        assert [v for v, _ in variants("Metabolized cortisol (THF + THE)")][:3] == [
-            ["metabolized", "cortisol", "thf", "the"], ["metabolized", "cortisol"], ["thf", "the"]]  # no "+"
-        assert variants("Sodium") == [(["sodium"], False)]
+        def folded(*names):  # name words are compared folded (OCR look-alikes)
+            return [[_fold(w) for w in n.split()] for n in names]
+
+        assert variants("Follicle stimulating hormone (FSH)") == list(zip(
+            folded("follicle stimulating hormone fsh", "follicle stimulating hormone", "fsh", "follicle stimulating"),
+            [False, False, False, True]))
+        assert [v for v, _ in variants("Metabolized cortisol (THF + THE)")][:3] == folded(
+            "metabolized cortisol thf the", "metabolized cortisol", "thf the")  # no "+"
+        assert variants("Sodium") == [(folded("sodium")[0], False)]
         assert _name_variants({}) == []
+
+    def test_an_ocr_lookalike_still_matches_the_name(self):
+        """Staging, DUTCH scan: OCR read "2-OH" as "2-0H" (zero for O), so the name
+        "2-OH / 16-OH-E1 Balance" matched no row and the box (from the quote) left
+        "2-OH" out."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        row = self.words_line(0.55, ["2-0H", "/", "16-OH-E1", "Balance", "Below", "range", "1.28", "ratio"], step=0.08)
+        rec = SimpleNamespace(payload={"measurement_source_value": "2-OH / 16-OH-E1 Balance", "value_as_number": 1.28},
+                              provenance={"snippet": "", "bbox": None})  # no quote: only the name can place it
+        box = record_to_bbox(rec, row)
+        assert box["rects"][0] == row[0]["bbox"]  # the box starts at "2-0H"
+
+    def test_a_digit_that_tells_names_apart_is_not_folded(self):
+        """Review #159: folding "1" to "l" made "Cortisol 2" match the rows of
+        "Cortisol 1" and "Cortisol 3" — the "l" is in "cortisol"."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        rows = (self.words_line(0.30, ["Cortisol", "1", "2.0"]) + self.words_line(0.40, ["Cortisol", "2", "9.9"])
+                + self.words_line(0.50, ["Cortisol", "3", "4.0"]))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Cortisol 2", "value_as_number": 7.7},
+                              provenance={"snippet": "", "bbox": None})  # a mis-extracted value: no own value
+        assert record_to_bbox(rec, rows)["rects"][0] == rows[3]["bbox"]
+
+    def test_a_lookalike_value_is_not_part_of_the_name(self):
+        """Review #159: "8" folded to "b" extended the name "Apolipoprotein B", so the
+        prose stop never fired and the box ran to the end of the row."""
+        from apps.documents.geometry.mapping import _data_segment
+
+        row = self.words_line(0.30, ["Apolipoprotein", "B", "8", "mg/dL", "Optimal", "Desirable", "range"])
+        seg = _data_segment(row, ["apolipoprotein", "b"], {8.0}, set())
+        assert [t["text"] for t in seg] == ["Apolipoprotein", "B", "8", "mg/dL"]
+
+    def test_a_number_is_not_folded_into_a_common_word(self):
+        """Review #159: "15" folded to "ls", the folded "is", and was dropped from the
+        quote's telling words."""
+        from apps.documents.geometry.mapping import _COMMON, _fold
+
+        assert _fold("15") == "15" and _fold("15") not in _COMMON
+        assert _fold("2-0h") == _fold("2-oh")  # words come normalized (lower case)
+
+    def test_the_exact_snippet_match_folds_too(self):
+        from apps.documents.geometry.mapping import snippet_to_bbox
+
+        tokens = self.words_line(0.30, ["2-0H", "ratio"])
+        assert snippet_to_bbox("2-OH ratio", tokens) is not None
 
     def test_a_qualifier_or_unit_in_brackets_is_not_an_abbreviation(self):
         """Review #157: "(Calculated)" or "(mg/dL)" would match many rows."""
@@ -424,7 +477,7 @@ class BboxMappingTests(TestCase):
     def test_a_misread_word_still_finds_the_quote(self):
         from apps.documents.geometry.mapping import _quote_run
 
-        tokens = self.words_line(0.30, ["I", "do", "want", "comf0rt", "care", "and", "pain", "relief"])
+        tokens = self.words_line(0.30, ["I", "do", "want", "cornfcrt", "care", "and", "pain", "relief"])
         _, matched, share = _quote_run("I do want comfort care and pain relief", tokens)
         assert len(matched) == 7 and share == 7 / 8
 
