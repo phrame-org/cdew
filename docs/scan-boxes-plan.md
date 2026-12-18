@@ -136,7 +136,8 @@ Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known pos
 | Step | Right | Partial | Wrong | None | Kept |
 |---|---|---|---|---|---|
 | Baseline | 82 | 129 | 17 | 17 | |
-| 1a: two Tesseract passes, merged | **113** | 106 | 17 | 9 | yes |
+| 1a: two Tesseract passes, merged | 113 | 106 | 17 | 9 | yes |
+| 1b: rows that follow the page's tilt | **177** | 46 | 16 | 6 | yes |
 
 **1a.** The Tesseract variants scored:
 
@@ -166,6 +167,29 @@ What it means for the documents:
     reaches the header row. That's 1b's job.
 - **Not worth it:** image cleanup (gray and autocontrast) and the inverted pass for white-on-dark
   text.
+
+**1b.** `mapping._page_slope` measures each page's tilt, and `_rows` groups words at the height they
+would have on a level page.
+- **How the tilt is measured.** Each word is chained to the next word on its line. A straight line
+  is fitted through each run of 3 or more words, and the page's tilt is the median of those slopes.
+  Fitting over a whole run averages out OCR's word-to-word height jitter; a first try with one slope
+  per pair of neighbouring words was thrown off by it.
+- **When it isn't used.** Fewer than 3 runs, or a tilt steeper than about 6°, and the page is taken
+  as level.
+
+What it means for the documents:
+- **Fixed tilted pages:**
+  - Photo 31: 0 → 12 of 13.
+  - Photo 22: back to 6 of 6.
+  - 23: 9 → 14.
+  - 25: 8 → 15.
+  - 27: 13 → 37.
+
+  Each row is now boxed from its name through value, units and range. On 31 the row also takes in
+  the bar graph's axis numbers, which sit on the row.
+- **Still partial:** mostly
+  - 29's white-on-dark values (13), which Tesseract doesn't read: 1c's job;
+  - 27 and 28's rows, where the box still stops before the value (11 and 9).
 
 ### Shipping step 1
 

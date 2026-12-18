@@ -165,6 +165,60 @@ class BboxMappingTests(TestCase):
         rows = _rows(tokens)
         assert [len(r) for _, r in rows] == [6, 6, 6, 6]
 
+    @staticmethod
+    def tilted_table(slope):
+        """A lab table on a tilted page: four rows of name · unit, then far right
+        value · range; each row's y drifts by ``slope`` per x."""
+        tokens = []
+        for r, (name, value) in enumerate([("Estrone", "9.1"), ("Estradiol", "34"), ("Progesterone", "0.4"),
+                                          ("Prolactin", "8.3")]):
+            for x, text in [(0.08, name), (0.19, "serum"), (0.30, "pg/mL"),
+                            (0.62, value), (0.73, "9"), (0.84, "36")]:
+                y = 0.30 + r * 0.035 + slope * x
+                tokens.append({"page": 1, "text": text, "bbox": [x, y, x + 0.09, y + 0.012]})
+        return tokens
+
+    def test_a_tilted_row_stays_one_row(self):
+        """Photo 31: tilted ~2°, a row's value sits lower than its name by more than
+        half a line, so grouping by height alone split the name from its value."""
+        from apps.documents.geometry.mapping import _page_slope, _rows
+
+        tokens = self.tilted_table(0.03)
+        assert abs(_page_slope(tokens) - 0.03) < 1e-6
+        rows = _rows(tokens)
+        assert [[t["text"] for t in r] for _, r in rows][0] == ["Estrone", "serum", "pg/mL", "9.1", "9", "36"]
+        assert [len(r) for _, r in rows] == [6, 6, 6, 6]
+
+    def test_a_tilted_row_splits_without_the_tilt(self):
+        """The same table read level splits every row — what the tilt fixes."""
+        from unittest import mock
+
+        from apps.documents.geometry import mapping
+
+        with mock.patch.object(mapping, "_page_slope", return_value=0.0):
+            rows = mapping._rows(self.tilted_table(0.03))
+        estrone = next(r for _, r in rows if any(t["text"] == "Estrone" for t in r))
+        assert "9.1" not in [t["text"] for t in estrone]
+
+    def test_a_tilted_fact_is_boxed_through_its_value(self):
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = self.tilted_table(-0.03)  # tilted the other way
+        rec = SimpleNamespace(payload={"measurement_source_value": "Progesterone", "value_as_number": 0.4},
+                              provenance={"snippet": "Progesterone 0.4", "bbox": None})
+        box = record_to_bbox(rec, tokens)
+        texts = [t["text"] for t in tokens if t["bbox"] in box["rects"]]
+        assert texts[0] == "Progesterone" and "0.4" in texts
+
+    def test_too_few_lines_to_measure_means_level(self):
+        from apps.documents.geometry.mapping import _page_slope
+
+        tokens = self.tilted_table(0.03)[:6]  # one line: not enough to trust a tilt
+        assert _page_slope(tokens) == 0.0
+        assert _page_slope([]) == 0.0
+
     def test_snippet_fallback_ignores_punctuation_only_ocr_tokens(self):
         from apps.documents.geometry.mapping import snippet_to_bbox
 
