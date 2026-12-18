@@ -138,6 +138,42 @@ class TesseractTests(SimpleTestCase):
         ])
         assert [w["text"] for w in merged] == ["myeloma", "clonotypes", "detected"]
 
+    def test_a_fragment_never_replaces_even_a_guess(self):
+        """Review #156: the later words must cover the guess — "Proges" alone would
+        leave the row without its name."""
+        merged = engines._merge_passes([
+            [self.word("Progesterone", 40.0, 0.10, 0.34)],
+            [self.word("Proges", 70.0, 0.10, 0.22)],
+        ])
+        assert [w["text"] for w in merged] == ["Progesterone"]
+
+    def test_a_word_found_inside_a_confident_joined_token_is_kept(self):
+        """Review #156: "Glucose:95" read whole (conf 80); the sparse pass finds "95"
+        inside it — that stays as a word of its own."""
+        merged = engines._merge_passes([
+            [self.word("Glucose:95", 80.0, 0.10, 0.30)],
+            [self.word("Glucose:", 85.0, 0.10, 0.24), self.word("95", 90.0, 0.25, 0.30)],
+        ])
+        assert [w["text"] for w in merged] == ["Glucose:95", "95"]
+
+    def test_a_stray_mark_does_not_block_a_better_reading(self):
+        """Review #156: a "," read inside "Ca1cium" must not stop "Calcium" replacing
+        it. The "," is judged on its own — a punctuation token, which matching skips."""
+        merged = engines._merge_passes([
+            [self.word("Ca1cium", 60.0, 0.10, 0.35)],
+            [self.word("Calcium", 95.0, 0.10, 0.34), self.word(",", 70.0, 0.34, 0.35)],
+        ])
+        assert [w["text"] for w in merged] == ["Calcium", ","]
+
+    def test_a_reading_running_into_the_next_word_does_not_repeat_it(self):
+        """Review #156: one wide later word over a guess and the next word would
+        replace the guess and repeat the next word's text."""
+        merged = engines._merge_passes([
+            [self.word("myel0ma", 30.0, 0.10, 0.20), self.word("clonotypes", 90.0, 0.22, 0.36)],
+            [self.word("myeloma clonotypes", 60.0, 0.10, 0.30)],
+        ])
+        assert [w["text"] for w in merged] == ["myel0ma", "clonotypes"]
+
     def test_one_pass_keeps_its_own_overlapping_words(self):
         """Only later passes are deduplicated against earlier ones: two words one
         pass reads overlapping (a stamp over a value) both stay."""

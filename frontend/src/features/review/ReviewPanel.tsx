@@ -64,26 +64,33 @@ function usePageImageUrl(docId: number, page: number): string | null {
   return url;
 }
 
-/** Merge per-token boxes that share a line and touch/overlap into one rectangle,
- * so a fact reads as a few clean boxes instead of many crowded, overlapping ones. */
+/** Merge a fact's boxes that touch along a line into one rectangle, so it reads as
+ * a band instead of many crowded, overlapping boxes. Boxes join when they touch
+ * in x (gaps up to GAP) and overlap in y by half the smaller one's height; a
+ * merged box stops growing once it would be half again as tall as its tallest
+ * piece, so on a tilted page a row reads as a few short boxes along its slope
+ * rather than one box spilling into the next row. */
 function mergeRects(rects: number[][]): number[][] {
-  const ROW = 0.012; // same-line y tolerance
-  const GAP = 0.012; // bridge horizontal gaps up to this
-  const row = (r: number[]) => Math.round((r[1] + r[3]) / 2 / ROW);
-  const sorted = [...rects].sort((a, b) => row(a) - row(b) || a[0] - b[0]);
-  const out: number[][] = [];
-  for (const r of sorted) {
-    const cur = out[out.length - 1];
-    if (cur && row(cur) === row(r) && r[0] <= cur[2] + GAP) {
-      cur[0] = Math.min(cur[0], r[0]);
-      cur[1] = Math.min(cur[1], r[1]);
-      cur[2] = Math.max(cur[2], r[2]);
-      cur[3] = Math.max(cur[3], r[3]);
+  const GAP = 0.012;
+  const height = (r: number[]) => r[3] - r[1];
+  const overlapY = (a: number[], b: number[]) => Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
+  const out: { box: number[]; tallest: number }[] = [];
+  for (const r of [...rects].sort((a, b) => a[0] - b[0])) {
+    const h = height(r);
+    const cur = out.find(
+      (o) =>
+        r[0] <= o.box[2] + GAP &&
+        overlapY(o.box, r) >= Math.min(h, o.tallest) / 2 &&
+        Math.max(o.box[3], r[3]) - Math.min(o.box[1], r[1]) <= 1.5 * Math.max(h, o.tallest),
+    );
+    if (cur) {
+      cur.box = [Math.min(cur.box[0], r[0]), Math.min(cur.box[1], r[1]), Math.max(cur.box[2], r[2]), Math.max(cur.box[3], r[3])];
+      cur.tallest = Math.max(cur.tallest, h);
     } else {
-      out.push([...r]);
+      out.push({ box: [...r], tallest: h });
     }
   }
-  return out;
+  return out.map((o) => o.box);
 }
 
 /** Vertical center (0..1) of a fact's dominant bbox cluster on a page. A fact's

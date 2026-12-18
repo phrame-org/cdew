@@ -139,7 +139,7 @@ Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known pos
 | 1a: two Tesseract passes, merged | 113 | 106 | 17 | 9 | yes |
 | 1b: rows that follow the page's tilt | 178 | 45 | 16 | 6 | yes |
 | 1c-i: the box reaches the fact's own value (+ merge fix) | 201 | 28 | 11 | 5 | yes |
-| 1c-ii: gaps between a row's words filled | **217** | 12 | 11 | 5 | yes |
+| 1c-ii: gaps between a row's words filled (+ #156 review fixes) | **218** | 11 | 11 | 5 | yes |
 
 **1a.** The Tesseract variants scored:
 
@@ -216,16 +216,29 @@ What it means for the documents:
     lost its box. Several later words inside a kept word now replace it when it is a guess
     (confidence below 50); inside a confident word they're still dropped as fragments.
 - **1c-ii: gaps filled** (`_gap_pieces`). The box now runs as one band from the name to the row's
-  last word. Gaps wider than 0.012 between words are filled with pieces at most 0.02 wide (the
-  review UI already bridges narrower ones). Each piece's top and bottom are interpolated between
-  the words it joins, so the band follows a tilted row. The band covers what OCR didn't read in
-  between, most often a result printed white on a dark bar (28, 29). Each row reads as one band in
-  the review UI, which merges a line's boxes.
+  last word.
+  - **Filling:** gaps between words wider than 0.012 and up to 0.35 are filled with pieces at most
+    0.02 wide. The review UI already bridges narrower gaps, and a wider gap is more likely a gutter
+    between columns.
+  - **Tilt:** each piece's top and bottom are interpolated between the words it joins, so the band
+    follows a tilted row.
+  - **What it covers:** whatever OCR didn't read in between, most often a result printed white on
+    a dark bar (28, 29).
+  - **In the review UI** (`mergeRects`), boxes that touch along the line merge. A merged box stops
+    growing at 1.5 times its tallest piece, so a level row reads as one band and a tilted one as a
+    few short boxes along its slope (3–5 per row on photo 31).
+- **Review fixes (#156):**
+  - A value with a flag or unit glued on ("105H", "140mmol/L") is a number again.
+  - A one-letter flag ("15 H") is not a value word, so an "H" in a sentence no longer passes for
+    FSH's value.
+  - A guess is replaced only by later words that lie within it and cover 80% of its width.
+  - A word found inside a confident joined token ("95" in "Glucose:95") stays as a new word, and a
+    box can start at a token that begins with the name ("Glucose:95").
 
 What it means for the documents:
-- **Now all right:** 27 (DUTCH) is 52 of 53, and 28 is 19 of 22. 29 is 20 of 25, and 30 and photo
-  31 are 13 of 13 each.
-- **Left:** 12 partial and 11 wrong:
+- **Now all right:** 02 is 14 of 14, 27 (DUTCH) 52 of 53, 28 19 of 22, 29 20 of 25, and 30 and
+  photo 31 13 of 13 each.
+- **Left:** 11 partial and 11 wrong:
   - mostly prose facts (07, 19), whose quoted text spans several lines;
   - boxes on a mention instead of the row: 1e's job;
   - a few labels with their value on the line below (Height, Waist and Weight on 29).

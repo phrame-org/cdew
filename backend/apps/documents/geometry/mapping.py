@@ -20,6 +20,7 @@ text), so no fragile char-offset alignment between markitdown and Doc AI.
 import logging
 import math
 import re
+from collections.abc import Set as AbstractSet
 
 from .grid import YBuckets
 
@@ -197,7 +198,9 @@ def _number(text: str) -> float | None:
 
 
 def _fact_values(payload: dict) -> tuple[set[float], set[str]]:
-    """The fact's own value, as numbers and as normalized words, to recognise its row."""
+    """The fact's own value, as numbers and as normalized words, to recognise its row.
+    A one-letter word is a flag ("15 H"), not the value: an "H" in a sentence must
+    not pass for the fact's value."""
     numbers, words = set(), set()
     for key in ("value_as_number", "value"):
         v = payload.get(key)
@@ -206,16 +209,18 @@ def _fact_values(payload: dict) -> tuple[set[float], set[str]]:
     for key in ("value_source_value", "value_as_string", "value"):
         v = payload.get(key)
         if isinstance(v, str) and v.strip():
-            words.update(_words(v))
+            words.update(w for w in _words(v) if len(w) > 1 or w.isdigit())
             n = _number(v)
             if n is not None:
                 numbers.add(n)
     return numbers, words
 
 
-# A token that is a number: an optional comparison or sign, then digits with
-# decimal points or thousands separators ("<0.5", "1,104,321", "-2.1").
-_NUMERIC = re.compile(r"[<>=≤≥~±+\-]*\d[\d.,]*")
+# A token that is a number: an optional comparison or sign, digits with decimal
+# points or thousands separators, then optionally a flag or unit OCR glued on
+# ("<0.5", "1,104,321", "105H", "12.3*", "140mmol/L"). Not a word with a digit in
+# it ("B5", "2-OH-E1").
+_NUMERIC = re.compile(r"[<>=≤≥~±+\-]*\d[\d.,]*(?:[a-zµ*]+(?:/[a-zµ]+)?)?")
 
 
 def _has_fact_value(tokens: list[dict], numbers: set[float], words: set[str]) -> bool:
@@ -243,19 +248,26 @@ def _row_has_name(row: list[dict], name_words: list[str]) -> bool:
     return all(any(w == tx or w in tx for tx in texts) for w in name_words)
 
 
-def _data_segment(row: list[dict], name_words: list[str], numbers: set[float] = frozenset(),
-                  value_words: set[str] = frozenset()) -> list[dict]:
+def _data_segment(row: list[dict], name_words: list[str], numbers: AbstractSet[float],
+                  value_words: AbstractSet[str]) -> list[dict]:
     """Tokens from the first name token through the value/range/units, stopping at
     the first long prose word that follows a numeric token. The name's own words
-    don't count as that number ("Estrone (E1)", "2-OH-E1"), and the segment always
-    reaches the fact's own value when it is on the row — a result's text can sit
-    between the name and the value ("Below luteal range" on a DUTCH report)."""
-    start = next((i for i, t in enumerate(row) if _norm(t["text"]) in name_words), None)
+    don't count as that number ("Estrone (E1)", "2-OH-E1"), and the segment
+    reaches the fact's own value when at most _MAX_BETWEEN words lie between the
+    name and it — a result's text can sit there ("Below luteal range" on a DUTCH
+    report); a sentence that happens to hold the same number is longer."""
+    # The name starts at a token that is one of its words, or that begins with the
+    # first one when that word is long enough to be distinctive — OCR joins a
+    # label and its value ("Glucose:95").
+    lead = name_words[0] if name_words and len(name_words[0]) >= 4 else None
+    start = next((i for i, t in enumerate(row) if _norm(t["text"]) in name_words
+                  or (lead and _norm(t["text"]).startswith(lead))), None)
     if start is None:
         return []
-    # The fact's own value, when only a few words lie between it and the name: a
-    # result's text, not a sentence that happens to hold the same number.
-    own = [i for i in range(start + 1, min(len(row), start + 2 + len(name_words) + _MAX_BETWEEN))
+    name_end = start  # the name's last token
+    while name_end + 1 < len(row) and _norm(row[name_end + 1]["text"]) in name_words:
+        name_end += 1
+    own = [i for i in range(name_end + 1, min(len(row), name_end + 2 + _MAX_BETWEEN))
            if _has_fact_value([row[i]], numbers, value_words)]
     reach = own[0] if own else start  # the segment runs at least this far
     seg: list[dict] = []
@@ -317,6 +329,10 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
 # bridges narrower ones), in pieces at most _BAND_STEP wide.
 _MIN_GAP = 0.012
 _BAND_STEP = 0.02
+# A gap wider than this (a third of the page) is left open: it is more likely a
+# gutter between columns than a cell of the fact's row. The widest the corpus
+# needs is a ZRT result bar, about 0.31.
+_MAX_GAP = 0.35
 
 
 def _gap_pieces(seg: list[dict]) -> list[list[float]]:
@@ -329,7 +345,7 @@ def _gap_pieces(seg: list[dict]) -> list[list[float]]:
     pieces = []
     for a, b in zip(toks, toks[1:]):
         x0, x1 = a["bbox"][2], b["bbox"][0]
-        if x1 - x0 <= _MIN_GAP:
+        if not _MIN_GAP < x1 - x0 <= _MAX_GAP:
             continue
         n = math.ceil((x1 - x0) / _BAND_STEP)
         for k in range(n):
