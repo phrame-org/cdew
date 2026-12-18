@@ -113,25 +113,39 @@ def _subwords(tokens: list[dict]) -> list[tuple[str, dict]]:
     return [(w, t) for t in tokens for w in _words(t["text"]) if _wordlike(w)]
 
 
-def _quote_run(snippet: str, tokens: list[dict]) -> tuple[int, list[dict], float] | None:
-    """Where the fact's quote is, tolerantly: its words found in order on one page,
-    across lines, allowing a few other words between them and a few of its own
-    misread. Returns (page, the matched tokens in order, the share of the quote's
-    words found), or None. The quote may start at any of its first 3 words (the
-    first may be misread)."""
-    words = _quote_words(snippet)
-    if len(words) < _QUOTE_MIN_WORDS:
-        return None
-    need = math.ceil(_QUOTE_MIN * len(words))
+QuoteIndex = dict[int, tuple[list[tuple[str, dict]], dict[str, list[int]]]]
+
+
+def _quote_index(tokens: list[dict]) -> QuoteIndex:
+    """Per page: the words in reading order (with their tokens), and where each
+    word occurs — built once per document for every fact's quote."""
     by_page: dict[int, list[dict]] = {}
     for t in tokens:
         by_page.setdefault(t["page"], []).append(t)
-    best = None  # ((found, -skipped), page, positions, seq)
+    index: QuoteIndex = {}
     for page, toks in by_page.items():
         seq = _subwords(toks)
         at: dict[str, list[int]] = {}
         for i, (w, _) in enumerate(seq):
             at.setdefault(w, []).append(i)
+        index[page] = (seq, at)
+    return index
+
+
+def _quote_run(snippet: str, tokens: list[dict], index: QuoteIndex | None = None
+               ) -> tuple[int, list[dict], float] | None:
+    """Where the fact's quote is, tolerantly: its words found in order on one page,
+    across lines, allowing a few other words between them and a few of its own
+    misread. Returns (page, the matched tokens in order, the share of the quote's
+    words found), or None. The quote may start at any of its first 3 words (the
+    first may be misread). ``index`` is ``_quote_index(tokens)``, passed in when
+    mapping many facts."""
+    words = _quote_words(snippet)
+    if len(words) < _QUOTE_MIN_WORDS:
+        return None
+    need = math.ceil(_QUOTE_MIN * len(words))
+    best = None  # ((found, -skipped), page, positions, seq)
+    for page, (seq, at) in (index if index is not None else _quote_index(tokens)).items():
         for j0 in range(min(3, len(words) - need + 1)):
             for start in at.get(words[j0], ()):
                 found, pos, skipped, missing = [start], start, 0, j0
@@ -399,16 +413,19 @@ def _has_number(tokens: list[dict]) -> bool:
     return any(any(ch.isdigit() for ch in _norm(t["text"])) for t in tokens)
 
 
-def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None) -> dict | None:
+def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None,
+                   quotes: QuoteIndex | None = None) -> dict | None:
     """Locate a fact's row and return every box in its data segment. Falls back to
     snippet matching when the fact has no recognizable name / row. ``rows`` is
-    ``_rows(tokens)``, passed in when mapping many facts so it's worked out once."""
+    ``_rows(tokens)`` and ``quotes`` is ``_quote_index(tokens)``, passed in when
+    mapping many facts so they're worked out once."""
     payload = rec.payload or {}
     snippet = (rec.provenance or {}).get("snippet", "")
     numbers, value_words = _fact_values(payload)
     if rows is None:
         rows = _rows(tokens)
-    quote = set(_quote_words(snippet))
+    qwords = _quote_words(snippet)
+    telling = set(qwords) - _COMMON  # the quote's words that tell rows apart
     best = None  # (score, page, row, segment)
     # Rows found by every form of the name compete together, so a prose line
     # holding the full name can't beat the table row a shorter form finds with the
@@ -432,35 +449,89 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
             own_value = _has_fact_value(seg[1:], numbers, value_words)
             if needs_value and not own_value:
                 continue
-            shared = len(quote & {w for w, _ in _subwords(row)})
+            seg = _through_quote(row, seg, qwords)
+            # Counted over the fact's own segment, not the whole visual row (which
+            # can run into another column), and without common words.
+            shared = len(telling & {w for w, _ in _subwords(seg)})
             leading = seg[0]["bbox"][0] - min(t["bbox"][0] for t in row) <= _LEADING_TOL
             has_value = _has_number(seg[1:])
             row_yc = sum(_yc(t) for t in row) / len(row)
             score = (own_value, shared, -rank, leading, has_value, -page, -row_yc)
             if best is None or score > best[0]:
-                best = (score, page, row, seg)
-    run = _quote_run(snippet, tokens)
+                best = (score, page, seg)
+    covered = 0.0
     if best is not None:
-        _, page, row, seg = best
-        seg = _through_quote(row, seg, quote)
-        covered = len(quote & {w for w, _ in _subwords(seg)}) / len(quote) if quote else 0.0
-        if run is None or run[2] < covered + _QUOTE_BETTER:
-            return {"page": page, "rects": _rects(seg)}
+        _, page, seg = best
+        covered = _share_found(qwords, seg)
+    # The quote's own run, unless the row already covers so much of it that the
+    # run couldn't do clearly better.
+    run = _quote_run(snippet, tokens, quotes) if covered + _QUOTE_BETTER <= 1 else None
+    if best is not None and (run is None or run[2] < covered + _QUOTE_BETTER):
+        return {"page": page, "rects": _rects(seg)}
     if run is not None:  # the quote covers clearly more than any row: a sentence, a label over its value
         page, matched, _ = run
         return {"page": page, "rects": _rects(matched, one_row=False)}
     return snippet_to_bbox(snippet, tokens)
 
 
-def _through_quote(row: list[dict], seg: list[dict], quote: set[str]) -> list[dict]:
-    """The segment, run on along its row to the last word the fact's quote holds:
-    the extractor quoted the row it read ("TP53 c.743G>A … 18.0% Pathogenic"),
-    so the box shouldn't stop at a word the stop rule took for prose."""
-    if not quote or not seg:
+# Words too common to tell one row from another by the quote they share.
+_COMMON = frozenset("a an and are as at be by for from in is it of on or the to was were with".split())
+
+
+def _share_found(qwords: list[str], tokens: list[dict]) -> float:
+    """The share of the quote's words (repeats counted, as _quote_run counts
+    them) that the tokens hold."""
+    have = {w for w, _ in _subwords(tokens)}
+    return sum(w in have for w in qwords) / len(qwords) if qwords else 0.0
+
+
+def _through_quote(row: list[dict], seg: list[dict], qwords: list[str]) -> list[dict]:
+    """The segment, run on along its row both ways while the row keeps following
+    the fact's quote: the extractor quoted the row it read ("TP53 c.743G>A …
+    18.0% Pathogenic"), so the box shouldn't stop at a word the stop rule took for
+    prose, nor start at the name when the quote starts before it ("No variants
+    detected in ATM, …"). It follows the quote's words in order, with at most
+    _QUOTE_SKIP other words between two of them, and stops at a gap wider than
+    _MAX_GAP (a gutter) — so a common word further along, in another cell or
+    column, can't stretch it."""
+    if not qwords or not seg:
         return seg
-    end = max(i for i, t in enumerate(row) if t is seg[-1] or t is seg[0])
-    last = max((i for i in range(end + 1, len(row)) if {w for w in _words(row[i]["text"])} & quote), default=end)
-    return seg + row[end + 1 : last + 1]
+    at = [i for i, t in enumerate(row) if any(t is s for s in seg)]
+    first, end = min(at), max(at)
+    have = {w for w, _ in _subwords(seg)}
+    reached = [j for j, w in enumerate(qwords) if w in have]
+    if not reached:
+        return seg
+    last = _follow(row, qwords, end, max(reached), +1)
+    # Back from the quote's word the segment starts with — not merely the
+    # quote's first word the segment holds: a word can recur ("No variants …
+    # (no BTK-inhibitor …").
+    head = set(_words(seg[0]["text"]))
+    k0 = next((j for j, w in enumerate(qwords) if w in head), None)
+    start = _follow(row, qwords, first, k0, -1) if k0 is not None else first
+    return row[start:first] + seg + row[end + 1 : last + 1]
+
+
+def _follow(row: list[dict], qwords: list[str], i0: int, k: int, step: int) -> int:
+    """From row[i0] (at the quote's word k), the furthest row index — going right
+    (step +1) or left (-1) — reached while the row follows the quote's words in
+    that direction."""
+    best, misses, i = i0, 0, i0 + step
+    while 0 <= i < len(row):
+        left, right = (row[i - 1], row[i]) if step > 0 else (row[i], row[i + 1])
+        if right["bbox"][0] - left["bbox"][2] > _MAX_GAP:
+            break
+        words = set(_words(row[i]["text"]))
+        window = range(k + step, k + step * (2 + _QUOTE_SKIP), step)
+        nxt = next((j for j in window if 0 <= j < len(qwords) and qwords[j] in words), None)
+        if nxt is None:
+            misses += 1
+            if misses > _QUOTE_SKIP:
+                break
+        else:
+            k, best, misses = nxt, i, 0
+        i += step
+    return best
 
 
 def _rects(tokens: list[dict], one_row: bool = True) -> list[list[float]]:
@@ -516,11 +587,12 @@ def _gap_pieces(seg: list[dict]) -> list[list[float]]:
     return pieces
 
 
-def map_record(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None) -> bool:
+def map_record(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None,
+               quotes: QuoteIndex | None = None) -> bool:
     """Set `provenance.bbox` for one ExtractionRecord from the tokens. Returns True
     if the stored value changed."""
     prov = dict(rec.provenance or {})
-    box = record_to_bbox(rec, tokens, rows)
+    box = record_to_bbox(rec, tokens, rows, quotes)
     if prov.get("bbox") == box:
         return False
     prov["bbox"] = box
@@ -539,8 +611,8 @@ def populate_bboxes(doc) -> int:
         return 0
     tokens = geom.tokens or []
     records = list(ExtractionRecord.objects.filter(document=doc))
-    rows = _rows(tokens)  # once for the document, not once per fact
-    updated = sum(map_record(rec, tokens, rows) for rec in records)
+    rows, quotes = _rows(tokens), _quote_index(tokens)  # once for the document, not once per fact
+    updated = sum(map_record(rec, tokens, rows, quotes) for rec in records)
     located = sum(1 for rec in records if (rec.provenance or {}).get("bbox"))
     logger.info("geometry: mapped bboxes doc=%s located=%s/%s changed=%s",
                 doc.id, located, len(records), updated)

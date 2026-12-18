@@ -291,6 +291,19 @@ wrong rows, needed it:
   box is the run: a sentence, or a label over its value. A run's gaps are filled only between
   consecutive words on the same line.
 
+**Review fixes (#158).**
+- **Following the quote:** a row's box follows the quote's words in order, both ways, with at most 3
+  other words between two of them, and stops at a gutter. It no longer runs on to any later word
+  the quote holds, which could be a far "in" or a unit in another column. It also starts where the
+  quote starts ("No variants detected in ATM, …").
+- **Common words:** the words a row shares with the quote are counted over the fact's segment
+  only, leaving out common words ("in", "the", "of").
+- **Speed:** the tolerant search runs only when it could do clearly better than the row, and its
+  word index is built once per document. 30 pages of 600 words with 300 facts take about 4 s, in
+  the worst case of common words everywhere.
+- **OCR merge:** a word with no first-pass word on its line now goes before the nearest word below
+  it in its column, not at the end of the page.
+
 **Scoring change.** A name or quote that wraps onto a second line was scored against one rectangle
 around both lines. A box over the words themselves couldn't fill that rectangle, so wrapped names
 (LDL, metabolized cortisol) and multi-line sentences (19) scored as partial even when boxed
