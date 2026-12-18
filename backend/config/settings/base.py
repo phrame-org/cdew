@@ -269,6 +269,9 @@ GEOMETRY_RENDER_SCALE = env.float("GEOMETRY_RENDER_SCALE", default=2.0)   # page
 GEOMETRY_OCR_SCALE = env.float("GEOMETRY_OCR_SCALE", default=3.0)         # PDF pages rendered for OCR
 GEOMETRY_MIN_TEXT_CHARS = env.int("GEOMETRY_MIN_TEXT_CHARS", default=20)  # per page; fewer → treat as a scan
 GEOMETRY_MAX_IMAGE_WIDTH = env.int("GEOMETRY_MAX_IMAGE_WIDTH", default=2000)
+# Tesseract passes per page, merged (engines._merge_passes): the default layout
+# pass plus the sparse-text pass, which finds a table's isolated values.
+GEOMETRY_TESSERACT_PASSES = env.list("GEOMETRY_TESSERACT_PASSES", default=["--psm 3", "--psm 11"])
 # Boundary seam (dotted path to an ocr(content, mime_type) callable) replacing the
 # whole engine chain. Tests point it at a deterministic double.
 GEOMETRY_OCR_FN = env("GEOMETRY_OCR_FN", default="")

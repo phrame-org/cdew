@@ -104,17 +104,53 @@ def tesseract(content: bytes, mime: str) -> dict | None:
 
     pages, tokens = [], []
     for number, image, (width, height) in page_images(content, mime):
-        data = pytesseract.image_to_data(image, output_type=pytesseract.Output.DICT)
-        w, h = image.size
-        for i, text in enumerate(data["text"]):
-            if not text.strip() or float(data["conf"][i]) < 0:
-                continue
-            x, y, bw, bh = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
-            tokens.append({"page": number, "text": text.strip(),
-                           "bbox": [_clamp(x / w), _clamp(y / h), _clamp((x + bw) / w), _clamp((y + bh) / h)]})
+        passes = [_tesseract_words(pytesseract, image, config) for config in settings.GEOMETRY_TESSERACT_PASSES]
+        tokens += [{"page": number, "text": t["text"], "bbox": t["bbox"]} for t in _merge_passes(passes)]
         pages.append({"page": number, "width": width, "height": height, "image": _png(image),
                       "image_mime": "image/png"})
     return {"pages": pages, "tokens": tokens} if pages else None
+
+
+def _tesseract_words(pytesseract, image, config: str) -> list[dict]:
+    """One OCR pass: ``{text, conf, bbox}`` per word, bbox normalized."""
+    data = pytesseract.image_to_data(image, config=config, output_type=pytesseract.Output.DICT)
+    w, h = image.size
+    words = []
+    for i, text in enumerate(data["text"]):
+        if not text.strip() or float(data["conf"][i]) < 0:
+            continue
+        x, y, bw, bh = data["left"][i], data["top"][i], data["width"][i], data["height"][i]
+        words.append({"text": text.strip(), "conf": float(data["conf"][i]),
+                      "bbox": [_clamp(x / w), _clamp(y / h), _clamp((x + bw) / w), _clamp((y + bh) / h)]})
+    return words
+
+
+# A word overlapping a kept one by more than this (intersection over union) is
+# the same word read again by a later pass.
+_SAME_WORD_IOU = 0.3
+
+
+def _merge_passes(passes: list[list[dict]]) -> list[dict]:
+    """The union of several OCR passes' words. The default layout pass reads
+    running text well; the sparse-text pass (``--psm 11``) finds isolated words —
+    a table's values, a label in a box — that the layout pass drops. A word both
+    read is kept once, as the more confident reading. (Corpus, step 1a of
+    docs/scan-boxes-plan.md: 82 → 113 of 245 facts boxed right.)"""
+    kept: list[dict] = []
+    for words in passes:
+        for word in words:
+            same = next((i for i, k in enumerate(kept) if _iou(k["bbox"], word["bbox"]) > _SAME_WORD_IOU), None)
+            if same is None:
+                kept.append(word)
+            elif word["conf"] > kept[same]["conf"]:
+                kept[same] = word
+    return kept
+
+
+def _iou(a: list[float], b: list[float]) -> float:
+    inter = max(0.0, min(a[2], b[2]) - max(a[0], b[0])) * max(0.0, min(a[3], b[3]) - max(a[1], b[1]))
+    union = (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter
+    return inter / union if union > 0 else 0.0
 
 
 def page_images(content: bytes, mime: str):

@@ -98,6 +98,30 @@ class TesseractTests(SimpleTestCase):
         assert result["engine"] == "tesseract"
         assert result["tokens"] == [{"page": 1, "text": "Calcium", "bbox": [0.1, 0.1, 0.35, 0.2]}]
 
+    def test_passes_are_merged_and_a_word_read_twice_is_kept_once(self):
+        layout = fake_tesseract([("Calcium", 40, 20, 100, 20)])
+        sparse = fake_tesseract([("Ca1cium", 41, 20, 100, 20), ("9.1", 300, 20, 40, 20)])  # + a value layout missed
+        sparse["conf"] = ["40", "90"]
+        with mock.patch("pytesseract.get_tesseract_version", return_value="5"), \
+                mock.patch("pytesseract.image_to_data", side_effect=[layout, sparse]) as data:
+            result = compute(png(400, 200), "image/png")
+        assert [c.kwargs["config"] for c in data.call_args_list] == ["--psm 3", "--psm 11"]
+        assert [t["text"] for t in result["tokens"]] == ["Calcium", "9.1"]  # the more confident reading wins
+
+    def test_a_more_confident_later_reading_replaces_the_first(self):
+        merged = engines._merge_passes([
+            [{"text": "Ca1cium", "conf": 40.0, "bbox": [0.1, 0.1, 0.35, 0.2]}],
+            [{"text": "Calcium", "conf": 95.0, "bbox": [0.1, 0.1, 0.34, 0.2]}],
+        ])
+        assert [w["text"] for w in merged] == ["Calcium"]
+
+    @override_settings(GEOMETRY_TESSERACT_PASSES=["--psm 6"])
+    def test_passes_are_configurable(self):
+        with mock.patch("pytesseract.get_tesseract_version", return_value="5"), \
+                mock.patch("pytesseract.image_to_data", return_value=fake_tesseract([])) as data:
+            compute(png(400, 200), "image/png")
+        assert [c.kwargs["config"] for c in data.call_args_list] == ["--psm 6"]
+
     def test_no_tesseract_binary_means_no_geometry(self):
         import pytesseract
 

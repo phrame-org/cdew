@@ -129,6 +129,44 @@ the next. Anything that doesn't help is dropped.
 | 1d | **Allow OCR typos.** A one-letter mistake or a look-alike (`l`/`1`, `O`/`0`) in a name still matches. | Facts missed over one misread letter | `mapping.py` |
 | 1e | **Prefer a table row over a passing mention,** only if that's still a problem after 1b–1d. | Boxes in the wrong place | `mapping.py` |
 
+### Results
+
+Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known position).
+
+| Step | Right | Partial | Wrong | None | Kept |
+|---|---|---|---|---|---|
+| Baseline | 82 | 129 | 17 | 17 | |
+| 1a: two Tesseract passes, merged | **113** | 106 | 17 | 9 | yes |
+
+**1a.** The Tesseract variants scored:
+
+| Variant | Right | Partial | Wrong | None |
+|---|---|---|---|---|
+| default layout (`--psm 3`), today | 82 | 129 | 17 | 17 |
+| `--psm 4` | 87 | 116 | 20 | 22 |
+| `--psm 6` | 109 | 97 | 23 | 16 |
+| `--psm 11` | 102 | 110 | 22 | 11 |
+| **`--psm 3` + `--psm 11`, merged** | **113** | 106 | 17 | **9** |
+| `--psm 3` + `--psm 6`, merged | 111 | 108 | 15 | 11 |
+| `--psm 6` + `--psm 11`, merged | 112 | 105 | 17 | 11 |
+| `--psm 3` + `--psm 11`, gray and autocontrast | 107 | 108 | 20 | 10 |
+| `--psm 3` + `--psm 11` + an inverted pass | 113 | 103 | 18 | 11 |
+
+Kept: `--psm 3` + `--psm 11`, merged (`GEOMETRY_TESSERACT_PASSES`). The sparse-text pass finds a
+table's isolated values that the layout pass drops. When both passes read the same word, it is kept
+once, as the more confident reading.
+
+What it means for the documents:
+- **Better:** 27 (3 → 13), 28 (1 → 12) and 29 (4 → 9).
+- **Cost:** it doubles OCR time (DUTCH, 11 pages: about 11 s → 22 s). Geometry is computed in the
+  background when a reviewer opens the Document view, so this costs time, not a blocked page.
+- **Still wrong on tilted pages:**
+  - Photo 31 stays at 0 right.
+  - 22 drops 6 → 4: the extra words get pulled into the wrong row on its tilted page, so WBC's box
+    reaches the header row. That's 1b's job.
+- **Not worth it:** image cleanup (gray and autocontrast) and the inverted pass for white-on-dark
+  text.
+
 ### Shipping step 1
 
 - **One PR** with the changes that were kept, plus tests for each rule. The tests use made-up word
