@@ -72,9 +72,10 @@ def _wordlike(text: str) -> bool:
 
 def snippet_to_bbox(snippet: str, tokens: list[dict]) -> dict | None:
     """Find a contiguous run of tokens matching the snippet's words on one page,
-    ignoring punctuation-only tokens on both sides (OCR noise). Returns
-    ``{"page": n, "rects": [[x0,y0,x1,y1], …]}`` (normalized) or None."""
-    words = [w for w in (_norm(w) for w in (snippet or "").split()) if w and _wordlike(w)]
+    ignoring punctuation-only tokens on both sides (OCR noise), and OCR
+    look-alikes (_fold). Returns ``{"page": n, "rects": [[x0,y0,x1,y1], …]}``
+    (normalized) or None."""
+    words = [_fold(w) for w in (_norm(w) for w in (snippet or "").split()) if w and _wordlike(w)]
     if not words:
         return None
 
@@ -85,7 +86,7 @@ def snippet_to_bbox(snippet: str, tokens: list[dict]) -> dict | None:
 
     n = len(words)
     for page, toks in by_page.items():
-        texts = [_norm(t["text"]) for t in toks]
+        texts = [_fold(_norm(t["text"])) for t in toks]
         for start in range(len(texts) - n + 1):
             if texts[start : start + n] == words:
                 return {"page": page, "rects": [toks[start + k]["bbox"] for k in range(n)]}
@@ -106,12 +107,14 @@ _QUOTE_BETTER = 0.25
 
 # Characters OCR confuses, folded to one so a misread still matches: "2-0H" is
 # "2-OH" (DUTCH scan), "Ca1cium" is "Calcium". Applied to both sides of a word
-# comparison — names and quotes — never to how a value is read as a number.
+# comparison — names and quotes — and only to a word with a letter in it: a
+# number stays a number ("15" must not become "ls", the folded "is"; "8" must not
+# become a name's "b").
 _LOOKALIKE = str.maketrans({"0": "o", "1": "l", "i": "l", "|": "l", "5": "s", "8": "b"})
 
 
 def _fold(word: str) -> str:
-    return word.translate(_LOOKALIKE)
+    return word.translate(_LOOKALIKE) if any(ch.isalpha() for ch in word) else word
 
 
 def _quote_words(snippet: str) -> list[str]:
@@ -385,10 +388,17 @@ def _name_variants(payload: dict) -> list[tuple[list[str], bool]]:
 
 def _row_has_name(row: list[dict], name_words: list[str]) -> bool:
     """Every name word appears in the row (as a token or a token substring —
-    forgiving of Doc AI splitting or joining punctuation). Name words are folded
-    (_name_variants); so are the tokens here."""
+    forgiving of Doc AI splitting or joining punctuation). A word of one or two
+    characters must be a whole word of a token ("pg" of "Pg/E2"), not just inside
+    one: "2" of "Cortisol 2" is inside "2.0", and a short word is inside almost
+    anything. Both sides are folded (_fold)."""
     texts = [_fold(_norm(t["text"])) for t in row]
-    return all(any(w == tx or w in tx for tx in texts) for w in map(_fold, name_words))
+    whole = {w for w, _ in _subwords(row)} | set(texts)
+    return all(w in whole or (len(w) > _SHORT_NAME_WORD and any(w in tx for tx in texts))
+               for w in map(_fold, name_words))
+
+
+_SHORT_NAME_WORD = 2
 
 
 def _data_segment(row: list[dict], name_words: list[str], numbers: AbstractSet[float],
@@ -408,8 +418,9 @@ def _data_segment(row: list[dict], name_words: list[str], numbers: AbstractSet[f
     start = next((i for i, f in enumerate(folded) if f in name_words or (lead and f.startswith(lead))), None)
     if start is None:
         return []
-    name_end = start  # the name's last token
-    while name_end + 1 < len(row) and folded[name_end + 1] in name_words:
+    name_end = start  # the name's last token — never a number, which is the value
+    while (name_end + 1 < len(row) and folded[name_end + 1] in name_words
+           and not _NUMERIC.fullmatch(_norm(row[name_end + 1]["text"]))):
         name_end += 1
     own = [i for i in range(name_end + 1, min(len(row), name_end + 2 + _MAX_BETWEEN))
            if _has_fact_value([row[i]], numbers, value_words)]
