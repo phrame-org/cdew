@@ -496,14 +496,24 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     run = _quote_run(snippet, tokens, quotes) if covered + _QUOTE_BETTER <= 1 else None
     if best is not None and (run is None or run[2] < covered + _QUOTE_BETTER):
         return {"page": page, "rects": _rects(seg)}
-    if run is not None:  # the quote covers clearly more than any row: a sentence, a label over its value
-        page, matched, _ = run
+    # No row holds the name. A table cell (its value, with its label and header
+    # around it) beats a quote run that spans other values too — a quote of a
+    # whole legend would box every cell for each of its facts.
+    cell = _table_cell(payload, rows, numbers, value_words, tokens) if best is None else None
+    if run is not None and not (cell is not None and _has_other_values(run[1], numbers, value_words)):
+        page, matched, _ = run  # the quote covers clearly more than any row: a sentence, a label over its value
         return {"page": page, "rects": _rects(matched, one_row=False)}
-    cell = _table_cell(payload, rows, numbers, value_words)
-    if cell is not None:
-        page, cell_tokens = cell
-        return {"page": page, "rects": _rects(cell_tokens, one_row=False)}
-    return snippet_to_bbox(snippet, tokens)
+    exact = snippet_to_bbox(snippet, tokens)
+    if exact is not None or cell is None:
+        return exact
+    page, cell_tokens = cell
+    return {"page": page, "rects": _rects(cell_tokens, one_row=False)}
+
+
+def _has_other_values(tokens: list[dict], numbers: AbstractSet[float], value_words: AbstractSet[str]) -> bool:
+    """Do the tokens hold a number that isn't the fact's value?"""
+    return any(_NUMERIC.fullmatch(_norm(t["text"])) and not _has_fact_value([t], numbers, value_words)
+               for t in tokens)
 
 
 def _squash(word: str) -> str:
@@ -511,50 +521,93 @@ def _squash(word: str) -> str:
 
 
 # A table cell's name may be spread over the lines up to this far above its value
-# (page-normalized): a row label wrapped onto two lines, a column header.
+# (page-normalized, tilt taken out): a row label wrapped onto two lines, a column
+# header. Its words lie at most _CELL_LEFT to the value's left (the label column)
+# and _CELL_SLACK to its right (a header a little wider than the value).
 _CELL_ABOVE = 0.06
+_CELL_LEFT = 0.25
+_CELL_SLACK = 0.03
+# A token stands for a name word that it ends with after at most this many
+# letters of noise: a legend swatch OCR reads as a letter ("■4-OH" as "M40H").
+_CELL_NOISE = 2
+
+
+def _cell_word(token: dict, word: str) -> bool:
+    """Does the token read as the (squashed, folded) name word? Exactly, or with a
+    swatch's letter or two before it — never a digit ("12-OH" is not "2-OH"), nor
+    a longer word that only contains it ("2-OH-E1")."""
+    raw = _squash(_norm(token["text"]))
+    seen = _squash(_fold(_norm(token["text"])))
+    if seen == word:
+        return True
+    noise = len(seen) - len(word)
+    return 0 < noise <= _CELL_NOISE and seen.endswith(word) and raw[:noise].isalpha()
 
 
 def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: AbstractSet[float],
-                value_words: AbstractSet[str]) -> tuple[int, list[dict]] | None:
+                value_words: AbstractSet[str], tokens: list[dict]) -> tuple[int, list[dict]] | None:
     """A fact whose name no single row holds, found as a table cell: its own value,
     and every word of its name either in the value's row to its left (the row
-    label) or in the lines just above it (a wrapped label, a column header) —
-    each word the nearest such token to the value. DUTCH page 3: "Patient
-    Percentages 2-OH" is the label "Patient" / "Percentages" left of 47.2% and the
-    header "2-OH" above it. Requiring the fact's own value keeps this from boxing
-    scattered words. Returns (page, the name tokens and the value token)."""
-    variants = _name_variants(payload)
-    if not variants or not (numbers or value_words):
+    label) or in the lines just above it within the value's column or the label
+    column (a wrapped label, a column header) — each word the nearest such token
+    to the value. DUTCH page 3: "Patient Percentages 2-OH" is the label "Patient" /
+    "Percentages" left of 47.2% and the header "2-OH" above it. Every form of the
+    name is tried (the fuller wins a tie); its common words are left out. The
+    fact's own value is required — as a number when it has one, never a unit
+    word — so scattered words aren't boxed. Returns (page, name tokens + value)."""
+    if not (numbers or value_words):
         return None
-    # Letters and digits only: a cell's header is often small print beside a legend
-    # swatch, which OCR reads with the hyphen lost and the swatch as a letter
-    # ("■2-OH" as "Mi20H", "■4-OH" as "M40H").
-    name = [_squash(w) for w in variants[0][0] if _squash(w)]
-    best = None  # (distance, page, tokens)
+    names = []
+    for words, _ in _name_variants(payload):
+        # Letters and digits only: a cell's header is often small print beside a
+        # legend swatch, which OCR reads with the hyphen lost ("■2-OH" as "Mi20H").
+        name = [s for w in words if w not in _COMMON and (s := _squash(w))]
+        if name:
+            names.append(name)
+    if not names:
+        return None
+    slopes: dict[int, float] = {}
+
+    def level(t: dict) -> float:  # the token's height on a level page (_rows' order)
+        if t["page"] not in slopes:
+            slopes[t["page"]] = _page_slope([u for u in tokens if u["page"] == t["page"]])
+        return _yc(t) - slopes[t["page"]] * _xc(t)
+
+    def is_value(t: dict) -> bool:
+        if numbers:
+            return bool(_NUMERIC.fullmatch(_norm(t["text"]))) and _number(_norm(t["text"])) in numbers
+        return _has_fact_value([t], numbers, value_words)
+
+    best = None  # ((form, distance), page, tokens)
     for idx, (page, row) in enumerate(rows):
         for v in row:
-            if not _has_fact_value([v], numbers, value_words):
+            if not is_value(v):
                 continue
             vx, vy = _xc(v), _yc(v)
-            context = [t for t in row if t["bbox"][2] <= v["bbox"][0]]
-            for page2, above in reversed(rows[:idx]):
-                if page2 != page or vy - sum(_yc(t) for t in above) / len(above) > _CELL_ABOVE:
-                    break
-                context += above
-            picked, total = [], 0.0
-            for w in name:
-                near = [t for t in context if _squash(_fold(_norm(t["text"]))) == w
-                        or (len(w) > _SHORT_NAME_WORD and w in _squash(_fold(_norm(t["text"]))))]
-                if not near:
-                    break
-                t = min(near, key=lambda t: math.hypot(_xc(t) - vx, _yc(t) - vy))
-                total += math.hypot(_xc(t) - vx, _yc(t) - vy)
-                if not any(t is p for p in picked):
-                    picked.append(t)
-            else:
-                if best is None or total < best[0]:
-                    best = (total, page, picked + [v])
+
+            def in_reach(t: dict, v: dict = v) -> bool:
+                return v["bbox"][0] - _CELL_LEFT <= t["bbox"][0] and t["bbox"][0] <= v["bbox"][2] + _CELL_SLACK
+
+            context = [t for t in row if t["bbox"][2] <= v["bbox"][0] and in_reach(t)]
+            i = idx - 1
+            while i >= 0 and rows[i][0] == page and level(v) - sum(map(level, rows[i][1])) / len(rows[i][1]) \
+                    <= _CELL_ABOVE:
+                context += [t for t in rows[i][1] if in_reach(t)]
+                i -= 1
+            for form, name in enumerate(names):
+                picked, total = [], 0.0
+                for w in name:
+                    near = [t for t in context if _cell_word(t, w)]
+                    if not near:
+                        break
+                    t = min(near, key=lambda t: math.hypot(_xc(t) - vx, _yc(t) - vy))
+                    total += math.hypot(_xc(t) - vx, _yc(t) - vy)
+                    if not any(t is p for p in picked):
+                        picked.append(t)
+                else:
+                    if best is None or (form, total) < best[0]:
+                        best = ((form, total), page, picked + [v])
+                    break  # the fullest form found at this value
     if best is None:
         return None
     _, page, cell = best
