@@ -115,6 +115,45 @@ class TesseractTests(SimpleTestCase):
         ])
         assert [w["text"] for w in merged] == ["Calcium"]
 
+    @staticmethod
+    def word(text, conf, x0, x1, y0=0.1, y1=0.12):
+        return {"text": text, "conf": conf, "bbox": [x0, y0, x1, y1]}
+
+    def test_a_fragment_never_replaces_the_whole_word(self):
+        """Review #154: "Proges" + "terone" from the second pass must not replace
+        "Progesterone" — the name would no longer match."""
+        merged = engines._merge_passes([
+            [self.word("Progesterone", 60.0, 0.10, 0.34)],
+            [self.word("Proges", 80.0, 0.10, 0.22), self.word("terone", 80.0, 0.22, 0.34)],
+        ])
+        assert [w["text"] for w in merged] == ["Progesterone"]
+
+    def test_one_pass_keeps_its_own_overlapping_words(self):
+        """Only later passes are deduplicated against earlier ones: two words one
+        pass reads overlapping (a stamp over a value) both stay."""
+        words = [self.word("47", 90.0, 0.10, 0.14), self.word("REVIEWED", 70.0, 0.09, 0.16)]
+        assert engines._merge_passes([words]) == words
+
+    def test_a_new_word_goes_after_its_left_neighbour(self):
+        """A value only the second pass reads is placed in reading order, so a
+        snippet "Calcium 9.1" is still a run of consecutive words."""
+        from apps.documents.geometry.mapping import snippet_to_bbox
+
+        merged = engines._merge_passes([
+            [self.word("Calcium", 90.0, 0.10, 0.20), self.word("Sodium", 90.0, 0.10, 0.20, 0.20, 0.22)],
+            [self.word("9.1", 90.0, 0.30, 0.34), self.word("mg/dL", 90.0, 0.40, 0.48)],
+        ])
+        assert [w["text"] for w in merged] == ["Calcium", "9.1", "mg/dL", "Sodium"]
+        tokens = [{"page": 1, "text": w["text"], "bbox": w["bbox"]} for w in merged]
+        assert snippet_to_bbox("Calcium 9.1", tokens) is not None
+
+    @override_settings(GEOMETRY_TESSERACT_PASSES=[])
+    def test_an_empty_passes_setting_still_reads_the_page(self):
+        with mock.patch("pytesseract.get_tesseract_version", return_value="5"), \
+                mock.patch("pytesseract.image_to_data", return_value=fake_tesseract([])) as data:
+            compute(png(400, 200), "image/png")
+        assert [c.kwargs["config"] for c in data.call_args_list] == ["--psm 3"]
+
     @override_settings(GEOMETRY_TESSERACT_PASSES=["--psm 6"])
     def test_passes_are_configurable(self):
         with mock.patch("pytesseract.get_tesseract_version", return_value="5"), \

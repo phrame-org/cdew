@@ -137,7 +137,7 @@ Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known pos
 |---|---|---|---|---|---|
 | Baseline | 82 | 129 | 17 | 17 | |
 | 1a: two Tesseract passes, merged | 113 | 106 | 17 | 9 | yes |
-| 1b: rows that follow the page's tilt | **177** | 46 | 16 | 6 | yes |
+| 1b: rows that follow the page's tilt | **178** | 45 | 16 | 6 | yes |
 
 **1a.** The Tesseract variants scored:
 

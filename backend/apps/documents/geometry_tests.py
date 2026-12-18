@@ -212,6 +212,21 @@ class BboxMappingTests(TestCase):
         texts = [t["text"] for t in tokens if t["bbox"] in box["rects"]]
         assert texts[0] == "Progesterone" and "0.4" in texts
 
+    def test_a_word_read_twice_counts_its_line_once_and_is_one_box(self):
+        """Review #154: two readings of a word (kept by the OCR merge) both lead to
+        the next word; the line's slope must not be counted twice, and the fact's
+        box must not carry the same rect twice."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import _page_slope, record_to_bbox
+
+        tokens = self.tilted_table(0.03)
+        assert abs(_page_slope(tokens + [dict(tokens[1])]) - 0.03) < 1e-6
+        rec = SimpleNamespace(payload={"measurement_source_value": "Estrone", "value_as_number": 9.1},
+                              provenance={"snippet": "", "bbox": None})
+        box = record_to_bbox(rec, tokens + [dict(tokens[1])])
+        assert len(box["rects"]) == len({tuple(r) for r in box["rects"]})
+
     def test_too_few_lines_to_measure_means_level(self):
         from apps.documents.geometry.mapping import _page_slope
 
@@ -264,6 +279,23 @@ class BboxMappingTests(TestCase):
         rec.refresh_from_db()
         box = rec.provenance["bbox"]
         assert box is not None and box["page"] == 1 and len(box["rects"]) == 2
+
+    def test_rows_are_worked_out_once_per_document(self):
+        """Review #154: rows (and each page's tilt) cost more than a sort now, so
+        mapping a document's facts works them out once, not once per fact."""
+        from unittest import mock
+
+        from apps.documents.geometry import mapping
+        from apps.documents.geometry.service import execute_geometry
+
+        doc, _ = ingest_upload(
+            SimpleUploadedFile("d.txt", b"Sodium 140 mmol/L Calcium 9.4 mg/dL", content_type="text/plain"), "BC"
+        )
+        for snippet in ("Sodium 140", "Calcium 9.4", "mmol/L"):
+            self._rec(doc, snippet)
+        with mock.patch.object(mapping, "_rows", wraps=mapping._rows) as rows:
+            execute_geometry(doc.id)
+        assert rows.call_count == 1
 
     def test_remap_record_after_geometry_ready(self):
         from apps.documents.geometry.mapping import remap_record

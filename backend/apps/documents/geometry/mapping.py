@@ -20,6 +20,8 @@ text), so no fragile char-offset alignment between markitdown and Doc AI.
 import logging
 import re
 
+from .grid import YBuckets
+
 logger = logging.getLogger("apps.documents")
 
 # Payload fields that read like a row label, in preference order: each catalog
@@ -94,18 +96,19 @@ def _xc(token: dict) -> float:
 # least _MIN_RUN words; fewer and the page is taken as level.
 _MIN_RUNS = 3
 _MIN_RUN = 3
-# A tilt steeper than this (dy/dx in page-normalized units, ~6°) is not a
-# scan's tilt but a measuring error; the page is taken as level.
+# A tilt steeper than this is not a scan's tilt but a measuring error; the page
+# is taken as level. It is dy/dx in page-normalized units, so the angle depends on
+# the page's shape: about 7° on a portrait US Letter page, 4° on a landscape one.
 _MAX_SLOPE = 0.1
 
 
-def _next_word(t: dict, toks: list[dict]) -> dict | None:
+def _next_word(t: dict, toks: list[dict], grid: YBuckets) -> dict | None:
     """The word right after ``t`` on its line: close on the right, at about the
     same height, in the same text size."""
     h = t["bbox"][3] - t["bbox"][1]
     if h <= 0:
         return None
-    right = [u for u in toks if u is not t
+    right = [u for u in (toks[i] for i in grid.near(_yc(t) - h / 2, _yc(t) + h / 2)) if u is not t
              and -0.2 * h <= u["bbox"][0] - t["bbox"][2] <= 3 * h
              and abs(_yc(u) - _yc(t)) < h / 2
              and 0.6 * h <= u["bbox"][3] - u["bbox"][1] <= 1.6 * h]
@@ -125,17 +128,21 @@ def _page_slope(toks: list[dict]) -> float:
     """A page's tilt, as dy/dx in normalized coordinates. A scan or a phone photo
     is often tilted a degree or more, so a row's y drifts from its left end to its
     right. Words are chained to the next word on their line; the tilt is the
-    median slope fitted through each run of _MIN_RUN or more words."""
-    nxt = {id(t): u for t in toks if (u := _next_word(t, toks)) is not None}
+    median slope fitted through each run of _MIN_RUN or more words. A word joins
+    one run only, so two readings of a word (kept by the OCR merge) that both lead
+    to the same next word don't count that line twice."""
+    grid = YBuckets([t["bbox"] for t in toks])
+    nxt = {id(t): u for t in toks if (u := _next_word(t, toks, grid)) is not None}
     followed = {id(u) for u in nxt.values()}
-    slopes = []
+    slopes, used = [], set()
     for t in toks:
         if id(t) in followed or id(t) not in nxt:
             continue  # not the start of a run
-        run, seen = [t], {id(t)}
-        while id(run[-1]) in nxt and id(nxt[id(run[-1])]) not in seen:
+        run = [t]
+        used.add(id(t))
+        while id(run[-1]) in nxt and id(nxt[id(run[-1])]) not in used:
             run.append(nxt[id(run[-1])])
-            seen.add(id(run[-1]))
+            used.add(id(run[-1]))
         if len(run) >= _MIN_RUN and (slope := _fit_slope(run)) is not None:
             slopes.append(slope)
     if len(slopes) < _MIN_RUNS:
@@ -247,16 +254,17 @@ def _has_number(tokens: list[dict]) -> bool:
     return any(any(ch.isdigit() for ch in _norm(t["text"])) for t in tokens)
 
 
-def record_to_bbox(rec, tokens: list[dict]) -> dict | None:
+def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None) -> dict | None:
     """Locate a fact's row and return every box in its data segment. Falls back to
-    snippet matching when the fact has no recognizable name / row."""
+    snippet matching when the fact has no recognizable name / row. ``rows`` is
+    ``_rows(tokens)``, passed in when mapping many facts so it's worked out once."""
     payload = rec.payload or {}
     name_words = _name_words(payload)
     snippet = (rec.provenance or {}).get("snippet", "")
     if name_words:
         numbers, value_words = _fact_values(payload)
         best = None  # (score, page, segment)
-        for page, row in _rows(tokens):
+        for page, row in rows if rows is not None else _rows(tokens):
             if not _row_has_name(row, name_words):
                 continue
             seg = _data_segment(row, name_words)
@@ -277,15 +285,19 @@ def record_to_bbox(rec, tokens: list[dict]) -> dict | None:
                 best = (score, page, seg)
         if best is not None:
             _, page, seg = best
-            return {"page": page, "rects": [t["bbox"] for t in seg]}
+            rects: list = []
+            for t in seg:  # a word the OCR merge kept twice is one box
+                if t["bbox"] not in rects:
+                    rects.append(t["bbox"])
+            return {"page": page, "rects": rects}
     return snippet_to_bbox(snippet, tokens)
 
 
-def map_record(rec, tokens: list[dict]) -> bool:
+def map_record(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None) -> bool:
     """Set `provenance.bbox` for one ExtractionRecord from the tokens. Returns True
     if the stored value changed."""
     prov = dict(rec.provenance or {})
-    box = record_to_bbox(rec, tokens)
+    box = record_to_bbox(rec, tokens, rows)
     if prov.get("bbox") == box:
         return False
     prov["bbox"] = box
@@ -304,7 +316,8 @@ def populate_bboxes(doc) -> int:
         return 0
     tokens = geom.tokens or []
     records = list(ExtractionRecord.objects.filter(document=doc))
-    updated = sum(map_record(rec, tokens) for rec in records)
+    rows = _rows(tokens)  # once for the document, not once per fact
+    updated = sum(map_record(rec, tokens, rows) for rec in records)
     located = sum(1 for rec in records if (rec.provenance or {}).get("bbox"))
     logger.info("geometry: mapped bboxes doc=%s located=%s/%s changed=%s",
                 doc.id, located, len(records), updated)
