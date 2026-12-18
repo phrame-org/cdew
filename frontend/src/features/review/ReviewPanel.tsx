@@ -36,6 +36,7 @@ import { codePointToUtf16 } from "@/lib/offsets";
 import { cn } from "@/lib/utils";
 import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
+import { bands } from "./bands";
 import { type Located, PreviewOverlay } from "./PreviewOverlay";
 
 const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
@@ -62,35 +63,6 @@ function usePageImageUrl(docId: number, page: number): string | null {
     };
   }, [docId, page]);
   return url;
-}
-
-/** Merge a fact's boxes that touch along a line into one rectangle, so it reads as
- * a band instead of many crowded, overlapping boxes. Boxes join when they touch
- * in x (gaps up to GAP) and overlap in y by half the smaller one's height; a
- * merged box stops growing once it would be half again as tall as its tallest
- * piece, so on a tilted page a row reads as a few short boxes along its slope
- * rather than one box spilling into the next row. */
-function mergeRects(rects: number[][]): number[][] {
-  const GAP = 0.012;
-  const height = (r: number[]) => r[3] - r[1];
-  const overlapY = (a: number[], b: number[]) => Math.min(a[3], b[3]) - Math.max(a[1], b[1]);
-  const out: { box: number[]; tallest: number }[] = [];
-  for (const r of [...rects].sort((a, b) => a[0] - b[0])) {
-    const h = height(r);
-    const cur = out.find(
-      (o) =>
-        r[0] <= o.box[2] + GAP &&
-        overlapY(o.box, r) >= Math.min(h, o.tallest) / 2 &&
-        Math.max(o.box[3], r[3]) - Math.min(o.box[1], r[1]) <= 1.5 * Math.max(h, o.tallest),
-    );
-    if (cur) {
-      cur.box = [Math.min(cur.box[0], r[0]), Math.min(cur.box[1], r[1]), Math.max(cur.box[2], r[2]), Math.max(cur.box[3], r[3])];
-      cur.tallest = Math.max(cur.tallest, h);
-    } else {
-      out.push({ box: [...r], tallest: h });
-    }
-  }
-  return out.map((o) => o.box);
 }
 
 /** Vertical center (0..1) of a fact's dominant bbox cluster on a page. A fact's
@@ -154,14 +126,12 @@ function PageOverlay({
       <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
         {pageFacts.flatMap((f) => {
           const isActive = active?.id === f.id;
-          const pad = isActive ? 0.005 : 0; // grow the selected box a few px so it doesn't clip the text
-          return mergeRects(f.provenance.bbox?.rects ?? []).map((r, i) => (
-            <rect
+          const pad = isActive ? 0.005 : 0; // grow the selected band a few px so it doesn't clip the text
+          // One band per line of text, following the line's tilt (bands.ts).
+          return bands(f.provenance.bbox?.rects ?? [], pad).map((corners, i) => (
+            <polygon
               key={`${f.id}-${i}`}
-              x={r[0] - pad}
-              y={r[1] - pad}
-              width={Math.max(0, r[2] - r[0]) + pad * 2}
-              height={Math.max(0, r[3] - r[1]) + pad * 2}
+              points={corners.map(([x, y]) => `${x},${y}`).join(" ")}
               vectorEffect="non-scaling-stroke"
               strokeWidth={isActive ? 2.5 : 1.5}
               onClick={() => onPick(f)}

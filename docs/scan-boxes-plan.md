@@ -227,9 +227,13 @@ What it means for the documents:
     follows a tilted row.
   - **What it covers:** whatever OCR didn't read in between, most often a result printed white on
     a dark bar (28, 29).
-  - **In the review UI** (`mergeRects`), boxes that touch along the line merge. A merged box stops
-    growing at 1.5 times its tallest piece, so a level row reads as one band and a tilted one as a
-    few short boxes along its slope (3–5 per row on photo 31).
+  - **In the review UI** (`review/bands.ts`, replacing `mergeRects`), a fact's boxes are drawn as
+    one band per line of text. Boxes chain into a line when each touches the line's last box and
+    overlaps it vertically, so the lines of a wrapped quote stay apart. Each band's top and bottom
+    follow the line's fitted slope.
+    - **Before:** merged level boxes stepped along a tilted row and could reach into the next row
+      (seen on DUTCH, `/review/124`).
+    - **Now:** photo 31 and DUTCH both draw about one band per fact, each on its own row.
 - **Review fixes (#156):**
   - A value with a flag or unit glued on ("105H", "140mmol/L") is a number again.
   - A one-letter flag ("15 H") is not a value word, so an "H" in a sentence no longer passes for
