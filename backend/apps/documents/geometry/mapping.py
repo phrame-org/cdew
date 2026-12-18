@@ -241,37 +241,48 @@ def _name_words(payload: dict) -> list[str]:
     return []
 
 
-# An abbreviation in brackets: at most this many letters and digits, with a
-# capital or a digit ("LH", "6-OHMS", "THF + THE" — not "calculated").
+# An abbreviation in brackets: capital letters (digits and marks allowed), at
+# most this many letters and digits — "LH", "6-OHMS", "THF + THE"; not a
+# qualifier or unit ("Calculated", "Serum", "mg/dL").
 _ABBREV_LEN = 12
 
 
-def _name_variants(payload: dict) -> list[list[str]]:
-    """The forms a fact's name may take on the page, most specific first. An
-    extractor often adds a bracketed abbreviation or qualifier the report prints
-    differently: "Melatonin (6-OHMS)" as "Melatonin"; "Luteinizing hormone (LH)"
-    wrapped as "Luteinizing hormone" / "(LH)" in its cell; "Follicle stimulating
-    hormone (FSH)" as "Follicle stimulating" / "hormone (FSH)". So: the full name;
-    without the bracket; its first two words when longer (a wrapped cell's first
-    line); the abbreviation alone. Only word-like words count — a lone "+" or "-"
-    is often not read at all."""
-    raw = next((payload[k] for k in _NAME_KEYS if isinstance(payload.get(k), str) and payload[k].strip()), "")
-    variants: list[list[str]] = []
+def _is_abbreviation(text: str) -> bool:
+    letters = [ch for ch in text if ch.isalpha()]
+    return bool(letters) and all(ch.isupper() for ch in letters) and sum(ch.isalnum() for ch in text) <= _ABBREV_LEN
 
-    def add(text: str) -> None:
+
+def _name_variants(payload: dict) -> list[tuple[list[str], bool]]:
+    """The forms a fact's name may take on the page, most specific first, each
+    with whether a row found by it must hold the fact's value. An extractor often
+    adds a bracketed abbreviation or qualifier the report prints differently:
+    "Melatonin (6-OHMS)" as "Melatonin"; "Luteinizing hormone (LH)" wrapped as
+    "Luteinizing hormone" / "(LH)" in its cell; "Follicle stimulating hormone
+    (FSH)" as "Follicle stimulating" / "hormone (FSH)". So:
+    1. the full name;
+    2. without the bracket;
+    3. the abbreviation alone;
+    4. the first two words of a longer name (a wrapped cell's first line) — only
+       on a row that holds the fact's value, since other tests can start the same
+       way ("Thyroid stimulating immunoglobulin" for "Thyroid stimulating hormone").
+    Only word-like words count — a lone "+" or "-" is often not read at all."""
+    raw = next((payload[k] for k in _NAME_KEYS if isinstance(payload.get(k), str) and payload[k].strip()), "")
+    variants: list[tuple[list[str], bool]] = []
+
+    def add(text: str, needs_value: bool = False) -> None:
         words = [w for w in _words(text) if _wordlike(w)]
-        if words and words not in variants:
-            variants.append(words)
+        if words and all(words != v for v, _ in variants):
+            variants.append((words, needs_value))
 
     add(raw)
     base = re.sub(r"\([^)]*\)", " ", raw)
     add(base)
+    for inner in re.findall(r"\(([^)]*)\)", raw):
+        if _is_abbreviation(inner):
+            add(inner)
     base_words = [w for w in _words(base) if _wordlike(w)]
     if len(base_words) >= 3:
-        add(" ".join(base_words[:2]))
-    for inner in re.findall(r"\(([^)]*)\)", raw):
-        if re.search(r"[A-Z0-9]", inner) and sum(ch.isalnum() for ch in inner) <= _ABBREV_LEN:
-            add(inner)
+        add(" ".join(base_words[:2]), needs_value=True)
     return variants
 
 
@@ -329,8 +340,11 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     numbers, value_words = _fact_values(payload)
     if rows is None:
         rows = _rows(tokens)
-    for name_words in _name_variants(payload):  # the first form found on the page wins
-        best = None  # (score, page, segment)
+    best = None  # (score, page, segment)
+    # Rows found by every form of the name compete together, so a prose line
+    # holding the full name can't beat the table row a shorter form finds with the
+    # fact's value.
+    for rank, (name_words, needs_value) in enumerate(_name_variants(payload)):
         for page, row in rows:
             if not _row_has_name(row, name_words):
                 continue
@@ -338,25 +352,27 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
             if not seg:
                 continue
             # The row that carries the fact's own value wins — a name is also
-            # mentioned in summary prose, often leading a line. Then: a data row
-            # opens with the name (left edge) and carries some value, where a prose
-            # mention does neither; then the earliest/topmost such row (the main
-            # table beats later repeats). A mis-extracted value just falls through
-            # to those rules.
+            # mentioned in summary prose, often leading a line. Then the more
+            # specific form of the name. Then: a data row opens with the name (left
+            # edge) and carries some value, where a prose mention does neither; then
+            # the earliest/topmost such row (the main table beats later repeats). A
+            # mis-extracted value just falls through to those rules.
             own_value = _has_fact_value(seg[1:], numbers, value_words)
+            if needs_value and not own_value:
+                continue
             leading = seg[0]["bbox"][0] - min(t["bbox"][0] for t in row) <= _LEADING_TOL
             has_value = _has_number(seg[1:])
             row_yc = sum(_yc(t) for t in row) / len(row)
-            score = (own_value, leading, has_value, -page, -row_yc)
+            score = (own_value, -rank, leading, has_value, -page, -row_yc)
             if best is None or score > best[0]:
                 best = (score, page, seg)
-        if best is not None:
-            _, page, seg = best
-            rects: list = []
-            for t in seg:  # a word the OCR merge kept twice is one box
-                if t["bbox"] not in rects:
-                    rects.append(t["bbox"])
-            return {"page": page, "rects": rects + _gap_pieces(seg)}
+    if best is not None:
+        _, page, seg = best
+        rects: list = []
+        for t in seg:  # a word the OCR merge kept twice is one box
+            if t["bbox"] not in rects:
+                rects.append(t["bbox"])
+        return {"page": page, "rects": rects + _gap_pieces(seg)}
     return snippet_to_bbox(snippet, tokens)
 
 
