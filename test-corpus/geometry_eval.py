@@ -49,6 +49,7 @@ settings.configure(  # what engines.py reads — the defaults in config/settings
     GEOMETRY_OCR_SCALE=3.0,
     GEOMETRY_MIN_TEXT_CHARS=20,
     GEOMETRY_MAX_IMAGE_WIDTH=2000,
+    GEOMETRY_TESSERACT_PASSES=["--psm 3", "--psm 11"],
     DOCAI_ENABLED=False,
     DOCAI_PROCESSOR_ID="",
 )
