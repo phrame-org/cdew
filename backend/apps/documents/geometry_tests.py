@@ -318,18 +318,35 @@ class BboxMappingTests(TestCase):
         """The forms a name may take on the page: in full; without its bracket; the
         abbreviation alone; the first two words of a longer name (a wrapped cell's
         first line) — that one only on a row holding the fact's value."""
-        from apps.documents.geometry.mapping import _name_variants
+        from apps.documents.geometry.mapping import _fold, _name_variants
 
         def variants(name):
             return _name_variants({"measurement_source_value": name})
 
-        assert variants("Follicle stimulating hormone (FSH)") == [
-            (["follicle", "stimulating", "hormone", "fsh"], False), (["follicle", "stimulating", "hormone"], False),
-            (["fsh"], False), (["follicle", "stimulating"], True)]
-        assert [v for v, _ in variants("Metabolized cortisol (THF + THE)")][:3] == [
-            ["metabolized", "cortisol", "thf", "the"], ["metabolized", "cortisol"], ["thf", "the"]]  # no "+"
-        assert variants("Sodium") == [(["sodium"], False)]
+        def folded(*names):  # name words are compared folded (OCR look-alikes)
+            return [[_fold(w) for w in n.split()] for n in names]
+
+        assert variants("Follicle stimulating hormone (FSH)") == list(zip(
+            folded("follicle stimulating hormone fsh", "follicle stimulating hormone", "fsh", "follicle stimulating"),
+            [False, False, False, True]))
+        assert [v for v, _ in variants("Metabolized cortisol (THF + THE)")][:3] == folded(
+            "metabolized cortisol thf the", "metabolized cortisol", "thf the")  # no "+"
+        assert variants("Sodium") == [(folded("sodium")[0], False)]
         assert _name_variants({}) == []
+
+    def test_an_ocr_lookalike_still_matches_the_name(self):
+        """Staging, DUTCH scan: OCR read "2-OH" as "2-0H" (zero for O), so the name
+        "2-OH / 16-OH-E1 Balance" matched no row and the box (from the quote) left
+        "2-OH" out."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        row = self.words_line(0.55, ["2-0H", "/", "16-OH-E1", "Balance", "Below", "range", "1.28", "ratio"], step=0.08)
+        rec = SimpleNamespace(payload={"measurement_source_value": "2-OH / 16-OH-E1 Balance", "value_as_number": 1.28},
+                              provenance={"snippet": "2-OH / 16-OH-E1 Balance Below range 1.28 ratio", "bbox": None})
+        box = record_to_bbox(rec, row)
+        assert box["rects"][0] == row[0]["bbox"]  # the box starts at "2-0H"
 
     def test_a_qualifier_or_unit_in_brackets_is_not_an_abbreviation(self):
         """Review #157: "(Calculated)" or "(mg/dL)" would match many rows."""
@@ -424,7 +441,7 @@ class BboxMappingTests(TestCase):
     def test_a_misread_word_still_finds_the_quote(self):
         from apps.documents.geometry.mapping import _quote_run
 
-        tokens = self.words_line(0.30, ["I", "do", "want", "comf0rt", "care", "and", "pain", "relief"])
+        tokens = self.words_line(0.30, ["I", "do", "want", "cornfcrt", "care", "and", "pain", "relief"])
         _, matched, share = _quote_run("I do want comfort care and pain relief", tokens)
         assert len(matched) == 7 and share == 7 / 8
 
