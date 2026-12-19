@@ -310,10 +310,31 @@ def _fact_values(payload: dict) -> tuple[set[float], set[str]]:
         v = payload.get(key)
         if isinstance(v, str) and v.strip():
             words.update(w for w in _words(v) if len(w) > 1 or w.isdigit())
-            n = _number(v)
+            n = _leading_number(v)
             if n is not None:
                 numbers.add(n)
     return numbers, words
+
+
+_A_NUMBER = r"(-?(?:\d[\d,]*(?:\.\d+)?|\.\d+))"
+_LEADING_NUMBER = re.compile(r"\s*[<>=≤≥~±+]*\s*" + _A_NUMBER)
+_ANY_NUMBER = re.compile(r"(?<![\w.])" + _A_NUMBER)
+
+
+def _leading_number(text: str) -> float | None:
+    """The value's number: the one its text starts with ("120 H" → 120, "<0.5" →
+    0.5, ".5", "5 ft 8 in" → 5), else the first one in it ("VAF 18%" → 18,
+    "Positive (45%)" → 45), or None. Never every digit run together, which turned
+    "5 ft 8 in" into 58 and "0 per 1,104,321 cells" into 1104321 — nor the first
+    part of a date, ratio or titer ("03/04/2019", "1:160"), which would match
+    every "3" or "1" on the page."""
+    m = _LEADING_NUMBER.match(text) or _ANY_NUMBER.search(text)
+    if not m or _PART_OF_MORE.match(text, m.end()):
+        return None
+    return float(m.group(1).replace(",", ""))
+
+
+_PART_OF_MORE = re.compile(r"\s*[/:-]\s*\d")
 
 
 # A token that is a number: an optional comparison or sign, digits with decimal
@@ -442,16 +463,19 @@ def _has_number(tokens: list[dict]) -> bool:
 
 
 def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None,
-                   quotes: QuoteIndex | None = None) -> dict | None:
+                   quotes: QuoteIndex | None = None, slopes: dict[int, float] | None = None) -> dict | None:
     """Locate a fact's row and return every box in its data segment. Falls back to
     snippet matching when the fact has no recognizable name / row. ``rows`` is
-    ``_rows(tokens)`` and ``quotes`` is ``_quote_index(tokens)``, passed in when
-    mapping many facts so they're worked out once."""
+    ``_rows(tokens)``, ``quotes`` is ``_quote_index(tokens)`` and ``slopes`` a
+    cache of pages' tilts (filled as needed), passed in when mapping many facts so
+    they're worked out once."""
     payload = rec.payload or {}
     snippet = (rec.provenance or {}).get("snippet", "")
     numbers, value_words = _fact_values(payload)
     if rows is None:
         rows = _rows(tokens)
+    if slopes is None:
+        slopes = {}
     qwords = _quote_words(snippet)
     telling = set(qwords) - _COMMON  # the quote's words that tell rows apart
     best = None  # (score, page, row, segment)
@@ -486,20 +510,43 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
             row_yc = sum(_yc(t) for t in row) / len(row)
             score = (own_value, shared, -rank, leading, has_value, -page, -row_yc)
             if best is None or score > best[0]:
-                best = (score, page, seg)
-    covered = 0.0
+                best = (score, page, row, seg, name_words)
+    covered, own_row = 0.0, False
     if best is not None:
-        _, page, seg = best
+        (own_row, *_), page, row, seg, best_name = best
         covered = _share_found(qwords, seg)
+    # No row holds the name with the fact's value: a table cell (the value, with
+    # its label and header around it) — "Waist" over "30 in" in a label grid,
+    # where the row "Height Waist" holds the name but not the value. On the best
+    # row's page — or elsewhere when it covers clearly more of the quote than that
+    # row ("Weight" over "155 lb" on page 1, not the checklist's "Weight Gain -
+    # Hips" on page 4). A word value only when no row holds the name at all.
+    cell = (_table_cell(payload, rows, numbers, value_words, tokens, words_too=best is None, slopes=slopes)
+            if not own_row else None)
+    if best is not None and cell is not None and cell[0] != page \
+            and _share_found(qwords, cell[1]) < covered + _QUOTE_BETTER:
+        cell = None
     # The quote's own run, unless the row already covers so much of it that the
     # run couldn't do clearly better.
     run = _quote_run(snippet, tokens, quotes) if covered + _QUOTE_BETTER <= 1 else None
+    if best is not None and cell is not None:
+        # The cell, unless the quote places the fact itself: a run that holds no
+        # other value ("Height Waist / 5 ft 8 in 30 in" holds 8), or an exact
+        # match long enough to be the fact's (not "155" found anywhere) on the
+        # row's or the cell's page.
+        if run is not None and not _has_other_values(run[1], numbers, value_words):
+            return {"page": run[0], "rects": _rects(run[1], one_row=False)}
+        exact = snippet_to_bbox(snippet, tokens) if len(qwords) >= _QUOTE_MIN_WORDS else None
+        if exact is not None and exact["page"] in (page, cell[0]):
+            return exact
+        cpage, cell_tokens = cell
+        return {"page": cpage, "rects": _rects(cell_tokens, one_row=False, page_tokens=_on_page(tokens, cpage))}
     if best is not None and (run is None or run[2] < covered + _QUOTE_BETTER):
+        if not own_row and numbers:  # its value wasn't read: box where the row's value column is
+            seg = _to_value_column(rows, page, row, seg, best_name)
         return {"page": page, "rects": _rects(seg)}
-    # No row holds the name. A table cell (its value, with its label and header
-    # around it) beats a quote run that spans other values too — a quote of a
-    # whole legend would box every cell for each of its facts.
-    cell = _table_cell(payload, rows, numbers, value_words, tokens) if best is None else None
+    # No row holds the name. A table cell beats a quote run that spans other
+    # values too — a quote of a whole legend would box every cell for each fact.
     if run is not None and not (cell is not None and _has_other_values(run[1], numbers, value_words)):
         page, matched, _ = run  # the quote covers clearly more than any row: a sentence, a label over its value
         # Its gaps are filled even over other words: those are often the quote's own
@@ -516,6 +563,64 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
 
 def _on_page(tokens: list[dict], page: int) -> list[dict]:
     return [t for t in tokens if t["page"] == page]
+
+
+# The value column is taken from rows up to this many above and below the fact's
+# row, within this distance (page-normalized).
+_COLUMN_ROWS = 2
+_COLUMN_NEAR = 0.05
+# A row of the same table has a word starting within this of the fact's name.
+_COLUMN_ALIGN = 0.03
+
+
+def _to_value_column(rows: list[tuple[int, list[dict]]], page: int, row: list[dict], seg: list[dict],
+                     name_words: list[str] = ()) -> list[dict]:
+    """The segment, run on into the row's value column when OCR didn't read its
+    value: no number follows the name, but the rows around it have one to the
+    right — their values' column. ZRT symptom chart: "Low Cortisol" with "40%"
+    unread, between "Androgens … 4%" and "High Cortisol 25%". Only rows of the
+    same table count — those that start where the fact's row starts, not another
+    column's lines beside it. The column's place is their median; its height
+    follows their tilt. Adds a word-less box there, which the box's gap filling
+    joins to the name."""
+    # A number after the name — a numeric token that isn't one of the name's own
+    # words ("Cortisol 2"), nor a digit inside a word ("B12").
+    name = {_fold(w) for w in name_words}
+    after_name = [t for t in seg[1:] if _fold(_norm(t["text"])) not in name]
+    if not seg or any(_NUMERIC.fullmatch(_norm(t["text"])) for t in after_name):
+        return seg
+    idx = next((i for i, (p, r) in enumerate(rows) if p == page and r is row), None)
+    if idx is None:
+        return seg
+    end = seg[-1]["bbox"]
+    yc_row = sum(_yc(t) for t in row) / len(row)
+    start = seg[0]["bbox"][0]  # where the fact's name starts — its table's label column
+    found = []  # (value box, slope from the row's first word to it)
+    for j in range(idx - _COLUMN_ROWS, idx + _COLUMN_ROWS + 1):
+        if j == idx or not 0 <= j < len(rows) or rows[j][0] != page:
+            continue
+        other = rows[j][1]
+        if abs(sum(_yc(t) for t in other) / len(other) - yc_row) > _COLUMN_NEAR:
+            continue
+        if not any(abs(t["bbox"][0] - start) <= _COLUMN_ALIGN for t in other if t["bbox"][2] <= end[2]):
+            continue  # not a row of this table: no label where the fact's starts
+        nums = [t for t in other if t["bbox"][0] > end[2] and _NUMERIC.fullmatch(_norm(t["text"]))]
+        if nums:
+            v = min(nums, key=lambda t: t["bbox"][0])
+            dx = _xc(v) - _xc(other[0])
+            found.append((v["bbox"], (_yc(v) - _yc(other[0])) / dx if dx > 0 else 0.0))
+    if not found:
+        return seg
+
+    def median(xs: list[float]) -> float:
+        xs = sorted(xs)
+        return xs[len(xs) // 2]
+
+    x0, x1 = median([b[0] for b, _ in found]), median([b[2] for b, _ in found])
+    if x0 - end[2] > _MAX_GAP:
+        return seg
+    drop = median([s for _, s in found]) * ((x0 + x1) / 2 - (end[0] + end[2]) / 2)  # the tilt, name to column
+    return seg + [{"page": page, "text": "", "bbox": [x0, end[1] + drop, x1, end[3] + drop]}]
 
 
 def _has_other_values(tokens: list[dict], numbers: AbstractSet[float], value_words: AbstractSet[str]) -> bool:
@@ -552,8 +657,29 @@ def _cell_word(token: dict, word: str) -> bool:
     return 0 < noise <= _CELL_NOISE and seen.endswith(word) and raw[:noise].isalpha()
 
 
+# A value's unit or flag follows it within this gap ("30" "in", "155" "lb").
+_TAIL_GAP = 0.03
+# A word value is looked for as a cell only when this short ("Negative", "O+").
+_CELL_WORD_VALUE = 2
+
+
+def _value_tail(row: list[dict], v: dict, value_words: AbstractSet[str]) -> list[dict]:
+    """The words right after a value token in its row that are part of the value
+    (its unit or flag: "30 in", "155 lb", "120 H"), up to the first that isn't.
+    ``value_words`` are all the words of the value's text, one-letter flags too."""
+    tail, last = [], v
+    folded = {_fold(w) for w in value_words}  # "Ib" read for "lb"
+    for t in sorted((t for t in row if t["bbox"][0] >= v["bbox"][2]), key=lambda t: t["bbox"][0]):
+        if t["bbox"][0] - last["bbox"][2] > _TAIL_GAP or _fold(_norm(t["text"])) not in folded:
+            break
+        tail.append(t)
+        last = t
+    return tail
+
+
 def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: AbstractSet[float],
-                value_words: AbstractSet[str], tokens: list[dict]) -> tuple[int, list[dict]] | None:
+                value_words: AbstractSet[str], tokens: list[dict],
+                words_too: bool = False, slopes: dict[int, float] | None = None) -> tuple[int, list[dict]] | None:
     """A fact whose name no single row holds, found as a table cell: its own value,
     and every word of its name either in the value's row to its left (the row
     label) or in the lines just above it within the value's column or the label
@@ -561,10 +687,23 @@ def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: Abst
     to the value. DUTCH page 3: "Patient Percentages 2-OH" is the label "Patient" /
     "Percentages" left of 47.2% and the header "2-OH" above it. Every form of the
     name is tried (the fuller wins a tie); its common words are left out. The
-    fact's own value is required — as a number when it has one, never a unit
-    word — so scattered words aren't boxed. Returns (page, name tokens + value)."""
-    if not (numbers or value_words):
+    fact's own value is required: its number — never a unit word — or, with
+    ``words_too`` (no row holds the name at all), a value of at most
+    _CELL_WORD_VALUE words ("Negative" under "HIV screen"). A word value found
+    beside a row holding the name is prose, not a cell ("son" of a proxy's
+    alternate agent); a word value anchors on its first word ("Not" of "Not
+    detected"). A value on another row than its name words must sit right under
+    or over one of them (a label grid, a column header) — a name in a row and an
+    equal number on the row below, further right, is not a cell. ``slopes``
+    caches pages' tilts across facts. Returns (page, name tokens + value + its
+    unit or flag)."""
+    word_value = words_too and not numbers and 0 < len(value_words) <= _CELL_WORD_VALUE
+    if not numbers and not word_value:
         return None
+    value_text = next((payload[k] for k in ("value_source_value", "value_as_string")
+                       if isinstance(payload.get(k), str) and payload[k].strip()), "")
+    tail_words = set(_words(value_text))
+    first_word = _fold(next(iter(_words(value_text)), ""))
     names = []
     for words, _ in _name_variants(payload):
         # Letters and digits only: a cell's header is often small print beside a
@@ -574,7 +713,7 @@ def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: Abst
             names.append(name)
     if not names:
         return None
-    slopes: dict[int, float] = {}
+    slopes = {} if slopes is None else slopes
 
     def level(t: dict) -> float:  # the token's height on a level page (_rows' order)
         if t["page"] not in slopes:
@@ -584,7 +723,11 @@ def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: Abst
     def is_value(t: dict) -> bool:
         if numbers:
             return bool(_NUMERIC.fullmatch(_norm(t["text"]))) and _number(_norm(t["text"])) in numbers
-        return _has_fact_value([t], numbers, value_words)
+        return bool(first_word) and _fold(_norm(t["text"])) == first_word
+
+    def lines_up(names_picked: list[dict], v: dict, row: list[dict]) -> bool:
+        above = [t for t in names_picked if not any(t is r for r in row)]
+        return not above or any(t["bbox"][0] < v["bbox"][2] and v["bbox"][0] < t["bbox"][2] for t in above)
 
     best = None  # ((form, distance), page, tokens)
     for idx, (page, row) in enumerate(rows):
@@ -613,8 +756,8 @@ def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: Abst
                     if not any(t is p for p in picked):
                         picked.append(t)
                 else:
-                    if best is None or (form, total) < best[0]:
-                        best = ((form, total), page, picked + [v])
+                    if lines_up(picked, v, row) and (best is None or (form, total) < best[0]):
+                        best = ((form, total), page, picked + [v] + _value_tail(row, v, tail_words))
                     break  # the fullest form found at this value
     if best is None:
         return None
@@ -752,11 +895,11 @@ def _gap_pieces(seg: list[dict]) -> list[list[float]]:
 
 
 def map_record(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] | None = None,
-               quotes: QuoteIndex | None = None) -> bool:
+               quotes: QuoteIndex | None = None, slopes: dict[int, float] | None = None) -> bool:
     """Set `provenance.bbox` for one ExtractionRecord from the tokens. Returns True
     if the stored value changed."""
     prov = dict(rec.provenance or {})
-    box = record_to_bbox(rec, tokens, rows, quotes)
+    box = record_to_bbox(rec, tokens, rows, quotes, slopes)
     if prov.get("bbox") == box:
         return False
     prov["bbox"] = box
@@ -775,8 +918,9 @@ def populate_bboxes(doc) -> int:
         return 0
     tokens = geom.tokens or []
     records = list(ExtractionRecord.objects.filter(document=doc))
-    rows, quotes = _rows(tokens), _quote_index(tokens)  # once for the document, not once per fact
-    updated = sum(map_record(rec, tokens, rows, quotes) for rec in records)
+    # Once for the document, not once per fact; page tilts are filled in as needed.
+    rows, quotes, slopes = _rows(tokens), _quote_index(tokens), {}
+    updated = sum(map_record(rec, tokens, rows, quotes, slopes) for rec in records)
     located = sum(1 for rec in records if (rec.provenance or {}).get("bbox"))
     logger.info("geometry: mapped bboxes doc=%s located=%s/%s changed=%s",
                 doc.id, located, len(records), updated)

@@ -227,7 +227,9 @@ def truth_for(fact: dict, clean_pages: dict[int, list[dict]]) -> tuple[str, list
         return _has_fact_value([{"text": text}], numbers, value_words)
 
     places = []
-    if name and (numbers or value_words):
+    # A row: a number, or a short value ("Negative") — not a sentence-long value,
+    # whose words recur around the name ("I do not want … mechanical ventilation").
+    if name and (numbers or 0 < len(value_words) <= 3):
         for page, words in clean_pages.items():
             for run in _runs(words, name):
                 nb = _union([w["bbox"] for w in run])

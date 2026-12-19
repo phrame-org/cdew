@@ -5,6 +5,11 @@ source row, name through value. There are four options to get there. We try them
 measure each the same way, then keep what works best. This plan covers measuring (step 0) and the
 first option (step 1). The others are planned once step 1 is measured.
 
+**Status (2026-12-18):** step 1 is done and live on staging. All 245 corpus facts with a known
+position are boxed right, up from 82. Options 3 and 4 aren't needed for these documents (see *Later
+steps*). Every rule was tuned on this synthetic corpus, so the next check is a handful of real
+scans.
+
 ## Where we are (2026-12-17, run r3 on staging)
 
 Geometry for a scan or photo comes from Tesseract (`documents/geometry/engines.py`). A fact's box
@@ -142,7 +147,10 @@ Scored with `test-corpus/geometry_eval.py` on the r3 facts (245 with a known pos
 | 1c-ii: gaps between a row's words filled (+ #156 review fixes) | 218 | 11 | 11 | 5 | yes |
 | 1d: name variants (+ #157 review fixes) | 222 | 13 | 10 | 0 | yes |
 | *rescored word by word (see 1e)* | *226* | *9* | *10* | *0* | |
-| 1e: the quote picks the row; quotes across lines | **238** | 5 | 2 | 0 | yes |
+| 1e: the quote picks the row; quotes across lines | 238 | 5 | 2 | 0 | yes |
+| OCR look-alikes (#159), table cells (#161, #162) | 238 | 5 | 2 | 0 | yes |
+| *row truth only for short values (see 1f)* | *240* | *5* | *0* | *0* | |
+| 1f: label over value, value column, leading number | **245** | 0 | 0 | 0 | yes |
 
 **1a.** The Tesseract variants scored:
 
@@ -314,13 +322,70 @@ around both lines. A box over the words themselves couldn't fill that rectangle,
 correctly. Now they are judged word by word: a name needs half its words covered, a quote 70%.
 `dev` rescored this way is 226 right (the italic row above), against which 1e's 238 compares.
 
-What's left (7): the Waist and Weight labels in the ZRT reports' label grid (28, 29), two
+After 1e, 7 were left: the Waist and Weight labels in the ZRT reports' label grid (28, 29), two
 symptom-chart rows on 29, and one sentence on 19.
+
+**Found on staging after 1e** (DUTCH, `/review/124`), none of them in the score:
+- **OCR look-alikes (#159).** OCR read "2-OH" as "2-0H", so the ratio row's box left "2-OH" out.
+  Names and quotes are now compared with look-alikes folded (0/O, 1/l/I, 5/S, 8/B), but only words
+  that contain a letter, so numbers stay numbers. A name word of 1–2 characters must be a whole
+  word of a token.
+- **Tilted bands in the review UI (#160).** See 1c-ii.
+- **Table cells (#161).** "Patient Percentages 2-OH / 4-OH / 16-OH" are cells of a pie chart's
+  legend. The label "Patient / Percentages" wraps on the left, and the headers ("■2-OH", read as
+  "Mi20H") sit above the values. No row holds a whole name, so they had no box.
+  - `_table_cell` finds the fact's number, then each name word nearest to it, in its row to the
+    left or up to 0.06 above in its column.
+  - Words are matched on letters and digits only, with at most 2 letters of swatch noise in front.
+  - An exact quote beats the cell, and the cell beats a quote run that spans other values.
+- **Cell gaps (#162).** A cell's box fills a gap only where no other word sits in it. That keeps it
+  off the row's other cells.
+
+**1f: the last misses.**
+- **Label over its value** ("Waist" / "30 in" in a label grid). A row held the name ("Height
+  Waist") but not the value, so the row won. Now, when the best row lacks the fact's value, a table
+  cell holding it wins.
+  - The cell also takes in the value's unit or flag right after it ("30 in"; "155 Ib", the "lb"
+    misread).
+  - A cell's value is a number. A word value of at most 2 words ("Negative" under "HIV screen") is
+    looked for only when no row holds the name at all; next to a row with the name, it is prose
+    ("son" of a proxy's alternate agent). A word value anchors on its first word ("Not" of "Not
+    detected").
+  - A value on a different row from its name words must sit right under or over one of them, as
+    in a label grid or under a column header.
+  - When a row lacks the value, an exact quote (3+ words, on the row's or the cell's page) and a
+    quote run holding no other value still beat the cell.
+- **Value column** (`_to_value_column`). OCR missed "40%" and "38%" on the ZRT symptom chart. When a
+  kept row of a numeric fact has no number after its name (the name's own numbers don't count), its
+  box runs on into the value column of the rows around it (up to 2 above and below). Only rows that
+  start where the fact's row starts count, i.e. the same table. The column's place is their median,
+  and its height follows their tilt.
+- **The value's number.** `_fact_values` used to run every digit of a value's text together: "5 ft
+  8 in" became 58, and "0 per 1,104,321 cells" became 1104321. It now takes the number the text
+  starts with, or else the first one in it ("VAF 18%"). It skips the start of a date, ratio or
+  titer ("03/04/2019", "1:160").
+- **Scoring change.** A fact counts as a row (name and value) only when its value is a number or at
+  most 3 words. A sentence-long value's words recur around the name, so the script took the next
+  sentence's "I" as the value of "I do not want … mechanical ventilation". Rescored this way, the
+  code before 1f has 240 right (the italic row).
 
 ### Shipping step 1
 
-- **PRs.** 1a and 1b shipped together in #154, with tests for each rule. The tests use made-up word
+- **PRs.** Each step shipped as its own PR, with tests for each rule. The tests use made-up word
   positions, as `geometry_engine_tests.py` does.
+
+  | Steps | PRs |
+  |---|---|
+  | 1a and 1b | #154 |
+  | 1c | #156 |
+  | 1d | #157 |
+  | 1e | #158 |
+  | OCR look-alikes | #159 |
+  | Tilted bands | #160 |
+  | Table cells | #161, #162 |
+  | 1f | #165 |
+
+  The `recompute_geometry` command shipped in #155.
 - **Existing facts keep their old boxes** until those boxes are recomputed. Geometry is cached once
   a reviewer opens the Document view. `manage.py recompute_geometry` refreshes it:
   - `--doc ID …` or `--all` (every document with geometry) reruns OCR, which 1a needs, then
@@ -330,14 +395,20 @@ symptom-chart rows on 29, and one sentence on 19.
 
   On staging, run it over `render ssh`. A one-off Render job won't do: it can't see the persistent
   disk that holds the originals.
-- **Checked on staging** with photo 31 (`/review/128`) and document 29.
+- **Checked on staging** with photo 31 (`/review/128`), DUTCH (`/review/124`, all 61 facts boxed)
+  and document 29.
 
 Staging's Tesseract comes from Debian and may be a different version from a local one (5.5.1 here),
 so the scores on staging can differ a little from the local ones.
 
 ## Later steps
 
-Each is measured with the step 0 script, so all four options compare the same way.
+Each is measured with the step 0 script, so all four options compare the same way. With step 1 at
+245 of 245 on the corpus, options 3 and 4 aren't needed for these documents. They come back if real
+scans show Tesseract can't read what reviewers need.
+
+Open follow-ups in the review UI: #163 (merge a fact's overlapping boxes into one outline) and #164
+(zoom in the Document view).
 
 2. **Tesseract tuning on its own:** folded into 1a.
 3. **Google Document AI.** Its OCR is much stronger on photos, tables and white-on-dark text, and it
