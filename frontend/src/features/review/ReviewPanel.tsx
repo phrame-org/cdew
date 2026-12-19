@@ -289,9 +289,12 @@ function ScanPages({
       <div className="flex justify-end">
         <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} onFitPage={fitPage} />
       </div>
-      {/* A stable gutter: a scrollbar appearing as the zoom grows mustn't change the
-          width the pages are laid out at (it would toggle forever). */}
-      <div ref={setRef} className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+      {/* Its width never depends on what's inside (contain: inline-size), so the
+          zoomed pages — wider than the panel — can't widen it, nor the layout
+          around it: that fed back into the width they're laid out at and grew
+          without end. And a stable gutter: a scrollbar appearing as the zoom grows
+          mustn't change that width either. */}
+      <div ref={setRef} className="min-h-0 min-w-0 flex-1 overflow-auto [contain:inline-size] [scrollbar-gutter:stable]">
         <div style={{ width: panelWidth * zoom, height: natural.height * zoom }}>
           <div
             ref={pagesRef}
@@ -629,7 +632,10 @@ export function ReviewPanel({ docId }: { docId: number }) {
             {verified ? "Verified" : "Verify"}
           </Button>
         </div>
-        <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[360px_1fr]">
+        {/* minmax(0, 1fr), not 1fr: a column must not grow to fit its content — the
+            zoomed document is wider than the panel by design, and a growing column
+            fed back into the width it is laid out at (#164). */}
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[360px_minmax(0,1fr)]">
           {/* left: facts as editable form cards + verify */}
           <div className="flex min-h-0 flex-col gap-3">
             <div className="flex shrink-0 items-center justify-between">
@@ -710,7 +716,7 @@ export function ReviewPanel({ docId }: { docId: number }) {
           </div>
 
           {/* right: document — image with bbox overlays (default) or parsed text */}
-          <div className="flex min-h-0 flex-col gap-2">
+          <div className="flex min-h-0 min-w-0 flex-col gap-2">
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 variant={docView === "image" ? "secondary" : "ghost"}

@@ -202,7 +202,9 @@ export function PreviewOverlay({
           width the page is laid out at (it would re-flow, and could toggle forever). */}
       <div
         ref={setScrollRef}
-        className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background [scrollbar-gutter:stable]"
+        // contain: inline-size — the zoomed page is wider than the panel and must not
+        // widen it (or the layout around it), which fed back into the page's width.
+        className="min-h-[60vh] min-w-0 flex-1 overflow-auto rounded-md border bg-background [contain:inline-size] [scrollbar-gutter:stable]"
       >
         {/* The page's zoomed size, for the panel to scroll over… */}
         <div style={layout ? { width: layout.width * zoom, height: layout.height * zoom } : undefined}>
