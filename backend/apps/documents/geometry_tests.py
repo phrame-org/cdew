@@ -461,6 +461,66 @@ class BboxMappingTests(TestCase):
         assert pieces and all(p[2] <= b["bbox"][2] + 0.1 for p in pieces)  # only Free→Cortisol
         assert not any(p[0] < 0.60 and p[2] > 0.52 for p in pieces)  # nothing over "Low"
 
+    def test_a_label_over_its_value_beats_a_row_without_the_value(self):
+        """ZRT label grid: "Height Waist" / "5 ft 8 in 30 in" / "Weight BMI" /
+        "155 Ib 23.6". The row "Weight BMI" holds the name but not the value, so
+        the cell — label, value, unit (read "Ib") — wins."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import _rows, record_to_bbox
+
+        def tok(text, x0, y0, x1, y1):
+            return {"page": 1, "text": text, "bbox": [x0, y0, x1, y1]}
+
+        tokens = [tok("Height", 0.445, 0.267, 0.494, 0.283), tok("Waist", 0.534, 0.269, 0.576, 0.279),
+                  tok("5", 0.445, 0.283, 0.453, 0.293), tok("ft", 0.457, 0.283, 0.466, 0.293),
+                  tok("8", 0.472, 0.283, 0.48, 0.293), tok("in", 0.485, 0.286, 0.496, 0.293),
+                  tok("30", 0.534, 0.284, 0.551, 0.294), tok("in", 0.557, 0.284, 0.568, 0.294),
+                  tok("Weight", 0.443, 0.304, 0.497, 0.321), tok("BMI", 0.534, 0.307, 0.562, 0.317),
+                  tok("155", 0.445, 0.321, 0.47, 0.331), tok("Ib", 0.476, 0.321, 0.487, 0.331),
+                  tok("23.6", 0.533, 0.322, 0.564, 0.332)]
+        rows = _rows(tokens)
+        for name, value, want in [("Weight", "155 lb", ["Weight", "155", "Ib"]), ("Waist", "30 in", ["Waist", "30", "in"]),
+                                  ("Height", "5 ft 8 in", ["Height", "5", "ft", "8", "in"])]:
+            rec = SimpleNamespace(payload={"measurement_source_value": name, "value_source_value": value},
+                                  provenance={"snippet": f"{name}\n{value}", "bbox": None})
+            rects = record_to_bbox(rec, tokens, rows)["rects"]
+            boxed = [t["text"] for t in tokens if t["bbox"] in rects]
+            assert sorted(boxed) == sorted(want), name
+
+    def test_a_value_starts_its_text(self):
+        """"5 ft 8 in" is 5, not 58 (every digit run together)."""
+        from apps.documents.geometry.mapping import _fact_values
+
+        assert _fact_values({"value_source_value": "5 ft 8 in"})[0] == {5.0}
+        assert _fact_values({"value_source_value": "0 per 1,104,321 cells"})[0] == {0.0}
+        assert _fact_values({"value_source_value": "<0.5"})[0] == {0.5}
+        assert _fact_values({"value_source_value": "MRD NEGATIVE"})[0] == set()
+
+    def test_a_row_without_its_value_reaches_the_value_column(self):
+        """ZRT symptom chart: OCR missed "40%" of "Low Cortisol"; the rows around
+        it have their values in one column, so the box reaches there."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["High", "Androgens"], step=0.08) + self.words_line(0.20, ["4%"], x0=0.42)
+                  + self.words_line(0.22, ["Low", "Cortisol"], step=0.08)
+                  + self.words_line(0.24, ["High", "Cortisol"], step=0.08) + self.words_line(0.24, ["25%"], x0=0.42))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Low Cortisol", "value_as_number": 40},
+                              provenance={"snippet": "Low Cortisol 40%", "bbox": None})
+        rects = record_to_bbox(rec, tokens)["rects"]
+        assert any(r[0] >= 0.42 - 1e-9 and r[1] < 0.232 and r[3] > 0.22 for r in rects)  # the value column, its line
+
+    def test_a_word_value_is_not_a_table_cell(self):
+        """Proxy scan: the alternate agent's value "son" is a word in prose — a cell
+        made of "health care proxy" words around it is not the fact."""
+        from apps.documents.geometry.mapping import _rows, _table_cell
+
+        tokens = self.words_line(0.30, ["health", "care", "proxy"]) + self.words_line(0.33, ["(son)", "phone"])
+        payload = {"observation_source_value": "Health care proxy", "value_as_string": "son"}
+        assert _table_cell(payload, _rows(tokens), set(), {"son"}, tokens) is None
+
     def test_a_unit_word_does_not_anchor_a_cell(self):
         """Review #161: "mg" of "95 mg/dL" is not the fact's value."""
         from types import SimpleNamespace
