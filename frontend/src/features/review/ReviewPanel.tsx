@@ -274,10 +274,13 @@ function ScanPages({
     const tallest = Math.max(...pages.map((p) => (p.width > 0 ? p.height / p.width : 1)));
     if (!el || panelWidth <= 0) return;
     const box = el.getBoundingClientRect();
-    const middle = box.top + el.clientHeight / 2;
+    // The height visible on screen: below the lg layout the panel isn't bounded,
+    // so its own height is the whole (zoomed) document's.
+    const visible = Math.max(1, Math.min(el.clientHeight, window.innerHeight - Math.max(0, box.top)));
+    const middle = box.top + visible / 2;
     const pageEls = Array.from(pagesRef.current?.children ?? []);
     const index = Math.max(0, pageEls.findIndex((p) => p.getBoundingClientRect().bottom >= middle));
-    const fit = el.clientHeight / (panelWidth * tallest);
+    const fit = visible / (panelWidth * tallest);
     setZoom(fit, fit);
     requestAnimationFrame(() => {
       const target = pagesRef.current?.children[index];
