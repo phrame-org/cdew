@@ -112,7 +112,18 @@ function PageOverlay({
   useEffect(() => {
     if (activeBox) anchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [active?.id, activeBox, anchorY]);
-  const pageFacts = facts.filter((f) => f.provenance.bbox?.page === page);
+  const pageFacts = useMemo(() => facts.filter((f) => f.provenance.bbox?.page === page), [facts, page]);
+  // One outline per connected region: the line bands (following each line's tilt)
+  // merged where they overlap or touch (bands.ts) — worked out once per fact, not
+  // on every selection; only the selected fact's padded outline is redrawn.
+  const outlines = useMemo(
+    () => new Map(pageFacts.map((f) => [f.id, outlinePath(f.provenance.bbox?.rects ?? [])])),
+    [pageFacts],
+  );
+  const activeOutline = useMemo(
+    () => (activeBox ? outlinePath(activeBox.rects, 0.005) : ""), // a few px larger, so it doesn't clip the text
+    [activeBox],
+  );
   return (
     <div className="relative overflow-hidden rounded border bg-white">
       {activeBox && (
@@ -126,10 +137,7 @@ function PageOverlay({
       <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
         {pageFacts.flatMap((f) => {
           const isActive = active?.id === f.id;
-          const pad = isActive ? 0.005 : 0; // grow the selected band a few px so it doesn't clip the text
-          // One outline per connected region: the line bands (following each line's
-          // tilt) merged where they overlap or touch (bands.ts).
-          const d = outlinePath(f.provenance.bbox?.rects ?? [], pad);
+          const d = isActive ? activeOutline : outlines.get(f.id);
           return d
             ? [
                 <path

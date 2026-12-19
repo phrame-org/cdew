@@ -131,6 +131,15 @@ export function PreviewOverlay({
   // on every re-measure, so a resize or a refetch never pulls the panel back.
   const scrolledFor = useRef<number | null>(null);
   const activeBoxes = active ? layout?.boxes.get(active.id) : undefined;
+
+  // Each fact's outline (#163), worked out once per layout, not on every
+  // selection; only the selected fact's (a larger pad) is redrawn.
+  const toRects = (boxes: Box[]) => boxes.map(([x, y, w, h]) => [x, y, x + w, y + h]);
+  const outlines = useMemo(
+    () => new Map([...(layout?.boxes ?? new Map<number, Box[]>())].map(([id, b]) => [id, outlinePath(toRects(b), 1, false)])),
+    [layout],
+  );
+  const activeOutline = useMemo(() => (activeBoxes ? outlinePath(toRects(activeBoxes), 3, false) : ""), [activeBoxes]);
   useEffect(() => {
     const panel = scrollRef.current;
     if (!active || !panel || !activeBoxes?.length || scrolledFor.current === active.id) return;
@@ -182,14 +191,12 @@ export function PreviewOverlay({
             <svg
               width={layout.width}
               height={layout.height}
-              className="pointer-events-none absolute inset-0"
+              className="pointer-events-none absolute inset-0 overflow-visible" // an outline may pass the page's edge
               aria-hidden="true"
             >
               {facts.map((f) => {
                 const isActive = active?.id === f.id;
-                const pad = isActive ? 3 : 1; // the selected box grows a little so it doesn't clip the text
-                const rects = (layout.boxes.get(f.id) ?? []).map(([x, y, w, h]) => [x, y, x + w, y + h]);
-                const d = outlinePath(rects, pad, false);
+                const d = isActive ? activeOutline : outlines.get(f.id); // the selected one a little larger
                 return d ? (
                   <path
                     key={f.id}

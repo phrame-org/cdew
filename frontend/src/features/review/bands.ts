@@ -111,17 +111,62 @@ export function bands(rects: Rect[], pad = 0): Band[] {
 /** A fact's outline as SVG path data (#163): its shapes merged where they overlap
  * or touch — one closed outline per connected region, no inner edges — while
  * shapes apart stay apart. ``tilt``: the shapes are bands() along each line's
- * slope (a page image, normalized); else the rects themselves, padded (the HTML
- * preview, in pixels, where lines are level). */
-export function outlinePath(rects: Rect[], pad = 0, tilt = true): string {
-  const shapes: Polygon[] = (
-    tilt ? bands(rects, pad) : rects.map((r) => band(r[0], r[2], r[1], r[3], 0, pad))
-  ).map((b) => [[...b, b[0]]]);
-  if (shapes.length === 0) return "";
-  const merged: MultiPolygon = polygonClipping.union(shapes[0], ...shapes.slice(1));
-  return merged
-    .flatMap((polygon) => polygon.map((ring) => `M${ring.map(([x, y]) => `${x},${y}`).join("L")}Z`))
+ * slope (a page image, normalized); else the rects themselves (the HTML preview,
+ * in pixels, where lines are level).
+ *
+ * Which shapes join is decided without ``pad``, so selecting a fact (a larger
+ * pad) grows its outline but never joins lines that are apart; each group is then
+ * drawn padded. A shape is at least ``minSize`` across (a flat box stays visible
+ * and clickable). Invalid boxes are skipped, and if the union fails (its known
+ * floating-point edge cases) the shapes are drawn as they are — a bad box must
+ * never take the review page down. */
+export function outlinePath(rects: Rect[], pad = 0, tilt = true, minSize = tilt ? 0.001 : 1): string {
+  const valid = rects.filter((r) => r.length >= 4 && r.slice(0, 4).every(Number.isFinite));
+  const sized = valid.map(([x0, y0, x1, y1]) => [
+    Math.min(x0, x1), Math.min(y0, y1),
+    Math.max(x1, x0, Math.min(x0, x1) + minSize), Math.max(y1, y0, Math.min(y0, y1) + minSize),
+  ]);
+  const shapes = (p: number): Band[] =>
+    tilt ? bands(sized, p) : sized.map((r) => band(r[0], r[2], r[1], r[3], 0, p));
+  const plain = shapes(0);
+  if (plain.length === 0) return "";
+  try {
+    const groups = polygonClipping.union(ring(plain[0]), ...plain.slice(1).map(ring));
+    if (pad === 0) return toPath(groups);
+    const padded = shapes(pad);
+    // Each padded shape joins the group its unpadded shape lies in.
+    const members = groups.map(() => [] as Polygon[]);
+    plain.forEach((b, i) => {
+      const [cx, cy] = [(b[0][0] + b[2][0]) / 2, (b[0][1] + b[2][1]) / 2];
+      const g = groups.findIndex((polygon) => inside(cx, cy, polygon[0]));
+      members[g >= 0 ? g : 0].push(ring(padded[i]));
+    });
+    return members
+      .filter((m) => m.length)
+      .map((m) => toPath(polygonClipping.union(m[0], ...m.slice(1))))
+      .join("");
+  } catch {
+    return toPath(shapes(pad).map((b) => ring(b)));
+  }
+}
+
+const ring = (b: Band): Polygon => [[...b, b[0]]];
+
+function toPath(polygons: MultiPolygon): string {
+  return polygons
+    .flatMap((polygon) => polygon.map((r) => `M${r.map(([x, y]) => `${x},${y}`).join("L")}Z`))
     .join("");
+}
+
+/** Is (x, y) inside the ring? (Even-odd ray casting.) */
+function inside(x: number, y: number, r: [number, number][]): boolean {
+  let hit = false;
+  for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+    const [xi, yi] = r[i];
+    const [xj, yj] = r[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) hit = !hit;
+  }
+  return hit;
 }
 
 function band(x0: number, x1: number, top: number, bottom: number, s: number, pad: number): Band {
