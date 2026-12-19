@@ -143,7 +143,7 @@ function PageOverlay({
                 <path
                   key={f.id}
                   d={d}
-                  fillRule="evenodd"
+                  fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
                   strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke"
                   strokeWidth={isActive ? 2.5 : 1.5}

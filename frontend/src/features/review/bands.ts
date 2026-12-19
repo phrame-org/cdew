@@ -133,18 +133,25 @@ export function outlinePath(rects: Rect[], pad = 0, tilt = true, minSize = tilt 
   try {
     const groups = polygonClipping.union(ring(plain[0]), ...plain.slice(1).map(ring));
     if (pad === 0) return toPath(groups);
-    const padded = shapes(pad);
-    // Each padded shape joins the group its unpadded shape lies in.
-    const members = groups.map(() => [] as Polygon[]);
-    plain.forEach((b, i) => {
+    // Each shape's group: the region its centre lies in (holes respected); a
+    // shape no region claims is a group of its own.
+    const groupOf = plain.map((b) => {
       const [cx, cy] = [(b[0][0] + b[2][0]) / 2, (b[0][1] + b[2][1]) / 2];
-      const g = groups.findIndex((polygon) => inside(cx, cy, polygon[0]));
-      members[g >= 0 ? g : 0].push(ring(padded[i]));
+      return groups.findIndex((polygon) => insidePolygon(cx, cy, polygon));
     });
-    return members
-      .filter((m) => m.length)
-      .map((m) => toPath(polygonClipping.union(m[0], ...m.slice(1))))
-      .join("");
+    let extra = groups.length;
+    const ids = groupOf.map((g) => (g >= 0 ? g : extra++));
+    // Grow each group by pad — or less, where groups would otherwise reach each
+    // other: their padded outlines must neither cross nor join.
+    for (const p of [pad, pad / 2, pad / 4]) {
+      const padded = shapes(p);
+      const members = new Map<number, Polygon[]>();
+      ids.forEach((g, i) => members.set(g, [...(members.get(g) ?? []), ring(padded[i])]));
+      const grown = [...members.values()].map((m) => polygonClipping.union(m[0], ...m.slice(1)));
+      const all = grown.flat();
+      if (polygonClipping.union(all[0], ...all.slice(1)).length === all.length) return grown.map(toPath).join("");
+    }
+    return toPath(groups);
   } catch {
     return toPath(shapes(pad).map((b) => ring(b)));
   }
@@ -156,6 +163,11 @@ function toPath(polygons: MultiPolygon): string {
   return polygons
     .flatMap((polygon) => polygon.map((r) => `M${r.map(([x, y]) => `${x},${y}`).join("L")}Z`))
     .join("");
+}
+
+/** Is (x, y) inside the polygon — its outer ring, and none of its holes? */
+function insidePolygon(x: number, y: number, polygon: Polygon): boolean {
+  return inside(x, y, polygon[0]) && !polygon.slice(1).some((hole) => inside(x, y, hole));
 }
 
 /** Is (x, y) inside the ring? (Even-odd ray casting.) */

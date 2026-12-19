@@ -201,7 +201,7 @@ export function PreviewOverlay({
                   <path
                     key={f.id}
                     d={d}
-                    fillRule="evenodd"
+                    fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
                     strokeLinejoin="round"
                     strokeWidth={isActive ? 2 : 1}
                     onClick={() => onPick(f)}
