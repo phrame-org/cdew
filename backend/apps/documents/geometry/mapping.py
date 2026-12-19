@@ -507,7 +507,14 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     if exact is not None or cell is None:
         return exact
     page, cell_tokens = cell
-    return {"page": page, "rects": _rects(cell_tokens, one_row=False)}
+    # The cell's own words only, gaps left open: between the row label and the
+    # value lie the other cells of the row ("47.2%" between "Percentages" and
+    # "15.8%"), which a filled band would cover.
+    rects: list = []
+    for t in cell_tokens:
+        if t["bbox"] not in rects:
+            rects.append(t["bbox"])
+    return {"page": page, "rects": rects}
 
 
 def _has_other_values(tokens: list[dict], numbers: AbstractSet[float], value_words: AbstractSet[str]) -> bool:
