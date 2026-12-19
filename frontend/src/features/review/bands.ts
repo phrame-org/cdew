@@ -9,6 +9,8 @@
  *
  * Coordinates are page-normalized (0..1), as the overlay's `0 0 1 1` viewBox. */
 
+import polygonClipping, { type MultiPolygon, type Polygon } from "polygon-clipping";
+
 /** [x0, y0, x1, y1], normalized. */
 export type Rect = number[];
 /** A band's corners, clockwise from top-left: [[x, y] × 4]. */
@@ -104,6 +106,22 @@ export function bands(rects: Rect[], pad = 0): Band[] {
     const x1 = Math.max(...line.map((r) => r[2]));
     return [band(x0, x1, top, bottom, s, pad)];
   });
+}
+
+/** A fact's outline as SVG path data (#163): its shapes merged where they overlap
+ * or touch — one closed outline per connected region, no inner edges — while
+ * shapes apart stay apart. ``tilt``: the shapes are bands() along each line's
+ * slope (a page image, normalized); else the rects themselves, padded (the HTML
+ * preview, in pixels, where lines are level). */
+export function outlinePath(rects: Rect[], pad = 0, tilt = true): string {
+  const shapes: Polygon[] = (
+    tilt ? bands(rects, pad) : rects.map((r) => band(r[0], r[2], r[1], r[3], 0, pad))
+  ).map((b) => [[...b, b[0]]]);
+  if (shapes.length === 0) return "";
+  const merged: MultiPolygon = polygonClipping.union(shapes[0], ...shapes.slice(1));
+  return merged
+    .flatMap((polygon) => polygon.map((ring) => `M${ring.map(([x, y]) => `${x},${y}`).join("L")}Z`))
+    .join("");
 }
 
 function band(x0: number, x1: number, top: number, bottom: number, s: number, pad: number): Band {

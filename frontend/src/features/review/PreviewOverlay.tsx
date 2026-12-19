@@ -6,6 +6,7 @@ import { type ExtractionRecord, useDocumentPreview } from "@/features/documents/
 import { OriginalDocument } from "@/features/documents/OriginalDocument";
 import { cn } from "@/lib/utils";
 
+import { outlinePath } from "./bands";
 import { type Box, boxesFor, findFact, type Hit, indexPage, type PageIndex, textPrefix } from "./locate";
 
 /** Which facts the overlay looked for, and which it found on the page. */
@@ -175,24 +176,39 @@ export function PreviewOverlay({
             }}
             className="block border-0"
           />
-          {layout &&
-            facts.flatMap((f) => {
-              const isActive = active?.id === f.id;
-              const pad = isActive ? 3 : 1; // the selected box grows a little so it doesn't clip the text
-              return (layout.boxes.get(f.id) ?? []).map((b, i) => (
-                <div
-                  key={`${f.id}-${i}`}
-                  onClick={() => onPick(f)}
-                  style={{ left: b[0] - pad, top: b[1] - pad, width: b[2] + pad * 2, height: b[3] + pad * 2 }}
-                  className={cn(
-                    "absolute cursor-pointer rounded-sm transition-colors",
-                    isActive
-                      ? "border-2 border-warning"
-                      : "border border-transparent hover:border-primary/50 hover:bg-primary/10",
-                  )}
-                />
-              ));
-            })}
+          {layout && (
+            // One outline per connected region of a fact's boxes (#163): boxes that
+            // overlap or touch merge, with no inner edges (bands.ts outlinePath).
+            <svg
+              width={layout.width}
+              height={layout.height}
+              className="pointer-events-none absolute inset-0"
+              aria-hidden="true"
+            >
+              {facts.map((f) => {
+                const isActive = active?.id === f.id;
+                const pad = isActive ? 3 : 1; // the selected box grows a little so it doesn't clip the text
+                const rects = (layout.boxes.get(f.id) ?? []).map(([x, y, w, h]) => [x, y, x + w, y + h]);
+                const d = outlinePath(rects, pad, false);
+                return d ? (
+                  <path
+                    key={f.id}
+                    d={d}
+                    fillRule="evenodd"
+                    strokeLinejoin="round"
+                    strokeWidth={isActive ? 2 : 1}
+                    onClick={() => onPick(f)}
+                    className={cn(
+                      "pointer-events-auto cursor-pointer transition-colors",
+                      isActive
+                        ? "fill-transparent stroke-warning"
+                        : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
+                    )}
+                  />
+                ) : null;
+              })}
+            </svg>
+          )}
         </div>
       </div>
     </div>

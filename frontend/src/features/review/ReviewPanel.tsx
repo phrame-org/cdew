@@ -36,7 +36,7 @@ import { codePointToUtf16 } from "@/lib/offsets";
 import { cn } from "@/lib/utils";
 import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
-import { bands } from "./bands";
+import { outlinePath } from "./bands";
 import { type Located, PreviewOverlay } from "./PreviewOverlay";
 
 const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
@@ -127,22 +127,28 @@ function PageOverlay({
         {pageFacts.flatMap((f) => {
           const isActive = active?.id === f.id;
           const pad = isActive ? 0.005 : 0; // grow the selected band a few px so it doesn't clip the text
-          // One band per line of text, following the line's tilt (bands.ts).
-          return bands(f.provenance.bbox?.rects ?? [], pad).map((corners, i) => (
-            <polygon
-              key={`${f.id}-${i}`}
-              points={corners.map(([x, y]) => `${x},${y}`).join(" ")}
-              vectorEffect="non-scaling-stroke"
-              strokeWidth={isActive ? 2.5 : 1.5}
-              onClick={() => onPick(f)}
-              className={cn(
-                "cursor-pointer transition-colors",
-                isActive
-                  ? "fill-transparent stroke-warning"
-                  : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
-              )}
-            />
-          ));
+          // One outline per connected region: the line bands (following each line's
+          // tilt) merged where they overlap or touch (bands.ts).
+          const d = outlinePath(f.provenance.bbox?.rects ?? [], pad);
+          return d
+            ? [
+                <path
+                  key={f.id}
+                  d={d}
+                  fillRule="evenodd"
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={isActive ? 2.5 : 1.5}
+                  onClick={() => onPick(f)}
+                  className={cn(
+                    "cursor-pointer transition-colors",
+                    isActive
+                      ? "fill-transparent stroke-warning"
+                      : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
+                  )}
+                />,
+              ]
+            : [];
         })}
       </svg>
     </div>
