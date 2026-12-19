@@ -1,8 +1,11 @@
 /** A fact's boxes on a page image, drawn as one band per line of text (the review
  * overlay, ReviewPanel.tsx). The backend sends a box per word plus pieces that
- * fill the gaps between them (documents/geometry/mapping.py); on a scan or a phone
- * photo the line is tilted, so its band is a parallelogram whose top and bottom
- * follow the line's slope — not a level box that reaches into the next line.
+ * fill the gaps it means to bridge (documents/geometry/mapping.py `_rects`): a
+ * row's gaps, but never a gap holding another word — a table cell's label and
+ * value come apart, so the row's other cells between them stay unmarked. Boxes
+ * further apart than GAP stay separate here too. On a scan or a phone photo the
+ * line is tilted, so its band is a parallelogram whose top and bottom follow the
+ * line's slope — not a level box that reaches into the next line.
  *
  * Coordinates are page-normalized (0..1), as the overlay's `0 0 1 1` viewBox. */
 

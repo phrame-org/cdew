@@ -502,12 +502,20 @@ def record_to_bbox(rec, tokens: list[dict], rows: list[tuple[int, list[dict]]] |
     cell = _table_cell(payload, rows, numbers, value_words, tokens) if best is None else None
     if run is not None and not (cell is not None and _has_other_values(run[1], numbers, value_words)):
         page, matched, _ = run  # the quote covers clearly more than any row: a sentence, a label over its value
+        # Its gaps are filled even over other words: those are often the quote's own
+        # words, misread ("04" for "0.4" between "ng/mL" and "0.27").
         return {"page": page, "rects": _rects(matched, one_row=False)}
     exact = snippet_to_bbox(snippet, tokens)
     if exact is not None or cell is None:
         return exact
     page, cell_tokens = cell
-    return {"page": page, "rects": _rects(cell_tokens, one_row=False)}
+    # A gap that holds another word stays open: between the row label and the
+    # value lie the row's other cells ("47.2%" between "Percentages" and "15.8%").
+    return {"page": page, "rects": _rects(cell_tokens, one_row=False, page_tokens=_on_page(tokens, page))}
+
+
+def _on_page(tokens: list[dict], page: int) -> list[dict]:
+    return [t for t in tokens if t["page"] == page]
 
 
 def _has_other_values(tokens: list[dict], numbers: AbstractSet[float], value_words: AbstractSet[str]) -> bool:
@@ -611,6 +619,7 @@ def _table_cell(payload: dict, rows: list[tuple[int, list[dict]]], numbers: Abst
     if best is None:
         return None
     _, page, cell = best
+    # In reading order: _rects(one_row=False) fills only between consecutive words.
     return page, sorted(cell, key=lambda t: (_yc(t), t["bbox"][0]))
 
 
@@ -675,10 +684,15 @@ def _follow(row: list[dict], qwords: list[str], i0: int, k: int, step: int) -> i
     return best
 
 
-def _rects(tokens: list[dict], one_row: bool = True) -> list[list[float]]:
+def _rects(tokens: list[dict], one_row: bool = True, page_tokens: list[dict] | None = None) -> list[list[float]]:
     """The tokens' boxes (a word the OCR merge kept twice is one box), and the
-    gaps between them filled: across one row, or — for a quote that runs over
-    lines — only between consecutive words on the same line."""
+    gaps between them filled:
+    - one_row: across the fact's row (its segment is the row's run of words);
+    - else (a quote over lines, a table cell): only between consecutive words
+      (in reading order) on the same line — and, given ``page_tokens`` (a table
+      cell), only where no other word of the page sits in the gap: a cell's label
+      reads as one band, while the row's other cells between its label and its
+      value stay unmarked."""
     rects: list = []
     for t in tokens:
         if t["bbox"] not in rects:
@@ -687,11 +701,20 @@ def _rects(tokens: list[dict], one_row: bool = True) -> list[list[float]]:
         return rects + _gap_pieces(tokens)
     pieces = []
     for a, b in zip(tokens, tokens[1:]):
-        ha, hb = a["bbox"][3] - a["bbox"][1], b["bbox"][3] - b["bbox"][1]
-        overlap = min(a["bbox"][3], b["bbox"][3]) - max(a["bbox"][1], b["bbox"][1])
-        if b["bbox"][0] > a["bbox"][2] and overlap >= min(ha, hb) / 2:
+        if b["bbox"][0] > a["bbox"][2] and _same_line(a, b) \
+                and not any(_in_gap(u, a, b) for u in page_tokens or () if u is not a and u is not b):
             pieces += _gap_pieces([a, b])
     return rects + pieces
+
+
+def _same_line(a: dict, b: dict) -> bool:
+    ha, hb = a["bbox"][3] - a["bbox"][1], b["bbox"][3] - b["bbox"][1]
+    return min(a["bbox"][3], b["bbox"][3]) - max(a["bbox"][1], b["bbox"][1]) >= min(ha, hb) / 2
+
+
+def _in_gap(u: dict, a: dict, b: dict) -> bool:
+    """Does word u sit between a and b on their line?"""
+    return a["bbox"][2] <= _xc(u) <= b["bbox"][0] and (_same_line(u, a) or _same_line(u, b))
 
 
 # Gaps between a row's words wider than this are filled (the review UI already

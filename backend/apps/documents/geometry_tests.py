@@ -440,8 +440,26 @@ class BboxMappingTests(TestCase):
         rec = SimpleNamespace(payload={"measurement_source_value": "Patient Percentages 4-OH", "value_as_number": 15.8},
                               provenance={"snippet": "Patient Percentages 2-OH 4-OH 16-OH 47.2% 15.8% 36.9%",
                                           "bbox": None})
-        boxed = {t["text"] for t in tokens if t["bbox"] in record_to_bbox(rec, tokens)["rects"]}
+        rects = record_to_bbox(rec, tokens)["rects"]
+        boxed = {t["text"] for t in tokens if t["bbox"] in rects}
         assert boxed == {"Patient", "Percentages", "4-OH", "15.8%"}
+        # Only those words: no band over the cell to its left ("47.2%" at x 0.764–0.79).
+        assert len(rects) == 4 and not any(r[0] < 0.79 and r[2] > 0.764 for r in rects)
+
+    def test_a_cells_label_reads_as_one_band(self):
+        """Review #162: the gap between a one-line label's words (and from the label
+        to its value, with nothing between) is filled; only a gap holding another
+        word stays open."""
+        from apps.documents.geometry.mapping import _rects
+
+        a, b, c = self.words_line(0.40, ["Free", "Cortisol", "4.1"], step=0.10)
+        other = self.words_line(0.40, ["Low"], x0=0.52)[0]
+        tokens = [a, b, c]
+        assert len(_rects(tokens, one_row=False, page_tokens=tokens)) > 3  # gaps filled
+        far = dict(c, bbox=[0.65, 0.40, 0.70, 0.412])  # the value further right, "Low" between
+        pieces = _rects([a, b, far], one_row=False, page_tokens=[a, b, far, other])[3:]
+        assert pieces and all(p[2] <= b["bbox"][2] + 0.1 for p in pieces)  # only Free→Cortisol
+        assert not any(p[0] < 0.60 and p[2] > 0.52 for p in pieces)  # nothing over "Low"
 
     def test_a_unit_word_does_not_anchor_a_cell(self):
         """Review #161: "mg" of "95 mg/dL" is not the fact's value."""
