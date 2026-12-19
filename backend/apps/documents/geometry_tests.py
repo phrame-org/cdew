@@ -512,6 +512,73 @@ class BboxMappingTests(TestCase):
         rects = record_to_bbox(rec, tokens)["rects"]
         assert any(r[0] >= 0.42 - 1e-9 and r[1] < 0.232 and r[3] > 0.22 for r in rects)  # the value column, its line
 
+    def test_a_fact_without_a_value_does_not_reach_a_value_column(self):
+        """Review #165: a diagnosis has no value; its box must not run on into the
+        neighbours' date column."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["Diabetes"]) + self.words_line(0.20, ["2019"], x0=0.42)
+                  + self.words_line(0.22, ["Hypertension"])
+                  + self.words_line(0.24, ["Asthma"]) + self.words_line(0.24, ["2015"], x0=0.42))
+        rec = SimpleNamespace(payload={"condition_source_value": "Hypertension"},
+                              provenance={"snippet": "", "bbox": None})
+        assert record_to_bbox(rec, tokens)["rects"] == [tokens[2]["bbox"]]
+
+    def test_an_exact_quote_beats_a_cell_for_a_row_without_its_value(self):
+        """Review #165: when the row lacks the value, the quote found exactly still
+        beats a table cell."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["Weight", "stable"]) + self.words_line(0.24, ["Weight"], x0=0.6)
+                  + self.words_line(0.26, ["70"], x0=0.6) + self.words_line(0.50, ["weight", "70", "kg", "today"]))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Weight", "value_as_number": 70},
+                              provenance={"snippet": "weight 70 kg today", "bbox": None})
+        box = record_to_bbox(rec, tokens)
+        assert box["rects"][0] == tokens[4]["bbox"]
+
+    def test_the_value_number_is_found_where_it_is(self):
+        """Review #165: a number not at the start still counts ("VAF 18%"), ".5" is a
+        number, a digit inside a word is not ("B12")."""
+        from apps.documents.geometry.mapping import _leading_number
+
+        assert _leading_number("VAF 18%") == 18.0 and _leading_number("Positive (45%)") == 45.0
+        assert _leading_number(".5") == 0.5 and _leading_number("Grade 2") == 2.0
+        assert _leading_number("Vitamin B12 low") is None
+
+    def test_a_word_value_is_a_cell_when_no_row_holds_the_name(self):
+        """Review #165: "HIV screen" over "Negative" — a short word value, and no row
+        holds the name, so the cell is found."""
+        from apps.documents.geometry.mapping import _rows, _table_cell
+
+        tokens = self.words_line(0.30, ["HIV", "screen"]) + self.words_line(0.32, ["Negative"])
+        payload = {"observation_source_value": "HIV screen", "value_as_string": "Negative"}
+        cell = _table_cell(payload, _rows(tokens), set(), {"negative"}, tokens, words_too=True)
+        assert cell is not None and [t["text"] for t in cell[1]] == ["HIV", "screen", "Negative"]
+
+    def test_a_digit_in_the_name_is_not_a_read_value(self):
+        """Review #165: "Vitamin B12" has a digit, but no value was read — the box
+        still reaches the value column."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["Folate"]) + self.words_line(0.20, ["12%"], x0=0.42)
+                  + self.words_line(0.22, ["Vitamin", "B12"], step=0.08)
+                  + self.words_line(0.24, ["Iron"]) + self.words_line(0.24, ["8%"], x0=0.42))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Vitamin B12", "value_as_number": 40},
+                              provenance={"snippet": "", "bbox": None})
+        assert any(r[0] >= 0.42 - 1e-9 for r in record_to_bbox(rec, tokens)["rects"])
+
+    def test_a_cells_flag_letter_is_part_of_its_value(self):
+        from apps.documents.geometry.mapping import _value_tail
+
+        row = self.words_line(0.30, ["120", "H", "43-180"], step=0.1)  # 0.02 apart
+        assert [t["text"] for t in _value_tail(row, row[0], {"120", "h"})] == ["H"]
+
     def test_a_word_value_is_not_a_table_cell(self):
         """Proxy scan: the alternate agent's value "son" is a word in prose — a cell
         made of "health care proxy" words around it is not the fact."""

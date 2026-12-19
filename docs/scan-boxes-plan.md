@@ -373,7 +373,7 @@ symptom-chart rows on 29, and one sentence on 19.
   | OCR look-alikes | #159 |
   | Tilted bands | #160 |
   | Table cells | #161, #162 |
-  | 1f | this PR |
+  | 1f | #165 |
 
   The `recompute_geometry` command shipped in #155.
 - **Existing facts keep their old boxes** until those boxes are recomputed. Geometry is cached once
