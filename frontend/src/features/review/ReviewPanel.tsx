@@ -36,7 +36,7 @@ import { codePointToUtf16 } from "@/lib/offsets";
 import { cn } from "@/lib/utils";
 import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
-import { bands } from "./bands";
+import { outlinePath } from "./bands";
 import { type Located, PreviewOverlay } from "./PreviewOverlay";
 
 const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
@@ -112,7 +112,18 @@ function PageOverlay({
   useEffect(() => {
     if (activeBox) anchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
   }, [active?.id, activeBox, anchorY]);
-  const pageFacts = facts.filter((f) => f.provenance.bbox?.page === page);
+  const pageFacts = useMemo(() => facts.filter((f) => f.provenance.bbox?.page === page), [facts, page]);
+  // One outline per connected region: the line bands (following each line's tilt)
+  // merged where they overlap or touch (bands.ts) — worked out once per fact, not
+  // on every selection; only the selected fact's padded outline is redrawn.
+  const outlines = useMemo(
+    () => new Map(pageFacts.map((f) => [f.id, outlinePath(f.provenance.bbox?.rects ?? [])])),
+    [pageFacts],
+  );
+  const activeOutline = useMemo(
+    () => (activeBox ? outlinePath(activeBox.rects, 0.005) : ""), // a few px larger, so it doesn't clip the text
+    [activeBox],
+  );
   return (
     <div className="relative overflow-hidden rounded border bg-white">
       {activeBox && (
@@ -126,23 +137,26 @@ function PageOverlay({
       <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="absolute inset-0 h-full w-full">
         {pageFacts.flatMap((f) => {
           const isActive = active?.id === f.id;
-          const pad = isActive ? 0.005 : 0; // grow the selected band a few px so it doesn't clip the text
-          // One band per line of text, following the line's tilt (bands.ts).
-          return bands(f.provenance.bbox?.rects ?? [], pad).map((corners, i) => (
-            <polygon
-              key={`${f.id}-${i}`}
-              points={corners.map(([x, y]) => `${x},${y}`).join(" ")}
-              vectorEffect="non-scaling-stroke"
-              strokeWidth={isActive ? 2.5 : 1.5}
-              onClick={() => onPick(f)}
-              className={cn(
-                "cursor-pointer transition-colors",
-                isActive
-                  ? "fill-transparent stroke-warning"
-                  : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
-              )}
-            />
-          ));
+          const d = isActive ? activeOutline : outlines.get(f.id);
+          return d
+            ? [
+                <path
+                  key={f.id}
+                  d={d}
+                  fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
+                  strokeLinejoin="round"
+                  vectorEffect="non-scaling-stroke"
+                  strokeWidth={isActive ? 2.5 : 1.5}
+                  onClick={() => onPick(f)}
+                  className={cn(
+                    "cursor-pointer transition-colors",
+                    isActive
+                      ? "fill-transparent stroke-warning"
+                      : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
+                  )}
+                />,
+              ]
+            : [];
         })}
       </svg>
     </div>
