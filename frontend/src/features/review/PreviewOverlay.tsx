@@ -132,8 +132,6 @@ export function PreviewOverlay({
     };
   }, [loaded, scrollRef]);
 
-  // Scroll to a fact when it's selected (or once its boxes first appear) — not
-  // on every re-measure, so a resize or a refetch never pulls the panel back.
   // Ctrl/⌘ + wheel zooms over the panel and over the page itself — a wheel over the
   // frame reaches the frame's own document (same-origin), in page pixels.
   useWheelZoom(scroller, scrollRef, zoom, setZoom);
@@ -143,14 +141,13 @@ export function PreviewOverlay({
     return [frame.left + x * zoom - panel.left, frame.top + y * zoom - panel.top];
   });
 
-  const scrolledFor = useRef<number | null>(null);
   const activeBoxes = active ? layout?.boxes.get(active.id) : undefined;
 
   // Each fact's outline (#163), worked out once per layout, not on every
   // selection; only the selected fact's (a larger pad) is redrawn.
-  const toRects = (boxes: Box[]) => boxes.map(([x, y, w, h]) => [x, y, x + w, y + h]);
   const outlines = useMemo(
-    () => new Map([...(layout?.boxes ?? new Map<number, Box[]>())].map(([id, b]) => [id, outlinePath(toRects(b), 1, false)])),
+    () =>
+      new Map([...(layout?.boxes ?? new Map<number, Box[]>())].map(([id, b]) => [id, outlinePath(toRects(b), 1, false)])),
     [layout],
   );
   // The page is drawn at `zoom`, so the selected outline's 3px pad is 3 / zoom here.
@@ -158,6 +155,10 @@ export function PreviewOverlay({
     () => (activeBoxes ? outlinePath(toRects(activeBoxes), 3 / zoom, false) : ""),
     [activeBoxes, zoom],
   );
+
+  // Scroll to a fact when it's selected (or once its boxes first appear) — not
+  // on every re-measure, so a resize or a refetch never pulls the panel back.
+  const scrolledFor = useRef<number | null>(null);
   useEffect(() => {
     const panel = scrollRef.current;
     if (!active || !panel || !activeBoxes?.length || scrolledFor.current === active.id) return;
@@ -192,75 +193,81 @@ export function PreviewOverlay({
           zoom={zoom}
           setZoom={setZoom}
           scroller={scrollRef}
-          // A sheet wider than the panel fits at less than 100%.
+          // A sheet wider than the panel fits at less than 100% — below the usual
+          // minimum, if it must.
           fitWidth={layout && scroller ? Math.min(1, scroller.clientWidth / layout.width) : 1}
         />
       </div>
+      {/* A stable gutter: a scrollbar appearing as the zoom grows mustn't change the
+          width the page is laid out at (it would re-flow, and could toggle forever). */}
       <div
         ref={setScrollRef}
-        className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background"
+        className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background [scrollbar-gutter:stable]"
       >
         {/* The page's zoomed size, for the panel to scroll over… */}
         <div style={layout ? { width: layout.width * zoom, height: layout.height * zoom } : undefined}>
-        {/* …and the page itself, drawn at `zoom`: the frame and its boxes together. */}
-        <div
-          className="relative"
-          style={
-            layout
-              ? { width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "0 0" }
-              : undefined
-          }
-        >
-          <iframe
-            ref={frameRef}
-            sandbox="allow-same-origin" // never with allow-scripts — see above
-            referrerPolicy="no-referrer"
-            srcDoc={preview.data.html}
-            title="Original document"
-            onLoad={onLoad}
-            // The page's `color-scheme: light dark` follows the frame's scheme.
-            style={{
-              colorScheme: resolvedTheme === "dark" ? "dark" : "light",
-              width: layout?.width ?? "100%",
-              height: layout?.height ?? "60vh",
-            }}
-            className="block border-0"
-          />
-          {layout && (
-            // One outline per connected region of a fact's boxes (#163): boxes that
-            // overlap or touch merge, with no inner edges (bands.ts outlinePath).
-            <svg
-              width={layout.width}
-              height={layout.height}
-              className="pointer-events-none absolute inset-0 overflow-visible" // an outline may pass the page's edge
-              aria-hidden="true"
-            >
-              {facts.map((f) => {
-                const isActive = active?.id === f.id;
-                const d = isActive ? activeOutline : outlines.get(f.id); // the selected one a little larger
-                return d ? (
-                  <path
-                    key={f.id}
-                    d={d}
-                    fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
-                    strokeLinejoin="round"
-                    vectorEffect="non-scaling-stroke" // the same width at any zoom
-                    strokeWidth={isActive ? 2 : 1}
-                    onClick={() => onPick(f)}
-                    className={cn(
-                      "pointer-events-auto cursor-pointer transition-colors",
-                      isActive
-                        ? "fill-transparent stroke-warning"
-                        : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
-                    )}
-                  />
-                ) : null;
-              })}
-            </svg>
-          )}
-        </div>
+          {/* …and the page itself, drawn at `zoom`: the frame and its boxes together. */}
+          <div
+            className="relative"
+            style={
+              layout
+                ? { width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "0 0" }
+                : undefined
+            }
+          >
+            <iframe
+              ref={frameRef}
+              sandbox="allow-same-origin" // never with allow-scripts — see above
+              referrerPolicy="no-referrer"
+              srcDoc={preview.data.html}
+              title="Original document"
+              onLoad={onLoad}
+              // The page's `color-scheme: light dark` follows the frame's scheme.
+              style={{
+                colorScheme: resolvedTheme === "dark" ? "dark" : "light",
+                width: layout?.width ?? "100%",
+                height: layout?.height ?? "60vh",
+              }}
+              className="block border-0"
+            />
+            {layout && (
+              // One outline per connected region of a fact's boxes (#163): boxes that
+              // overlap or touch merge, with no inner edges (bands.ts outlinePath).
+              <svg
+                width={layout.width}
+                height={layout.height}
+                className="pointer-events-none absolute inset-0 overflow-visible" // an outline may pass the page's edge
+                aria-hidden="true"
+              >
+                {facts.map((f) => {
+                  const isActive = active?.id === f.id;
+                  const d = isActive ? activeOutline : outlines.get(f.id); // the selected one a little larger
+                  return d ? (
+                    <path
+                      key={f.id}
+                      d={d}
+                      fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
+                      strokeLinejoin="round"
+                      // The page is scaled by a CSS transform, which non-scaling-stroke
+                      // doesn't undo: divide, so the outline is 1–2px on screen.
+                      strokeWidth={(isActive ? 2 : 1) / zoom}
+                      onClick={() => onPick(f)}
+                      className={cn(
+                        "pointer-events-auto cursor-pointer transition-colors",
+                        isActive
+                          ? "fill-transparent stroke-warning"
+                          : "fill-transparent stroke-transparent hover:fill-primary/10 hover:stroke-primary/50",
+                      )}
+                    />
+                  ) : null;
+                })}
+              </svg>
+            )}
+          </div>
         </div>
       </div>
     </div>
   );
 }
+
+const toRects = (boxes: Box[]) => boxes.map(([x, y, w, h]) => [x, y, x + w, y + h]);

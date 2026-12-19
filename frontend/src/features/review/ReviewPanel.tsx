@@ -102,12 +102,14 @@ function PageOverlay({
   facts,
   active,
   onPick,
+  zoom = 1,
 }: {
   docId: number;
   page: number;
   facts: ExtractionRecord[];
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
+  zoom?: number; // the page is drawn scaled by this (a CSS transform on its wrapper)
 }) {
   const url = usePageImageUrl(docId, page);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -116,7 +118,9 @@ function PageOverlay({
   // Scroll the active fact's cluster into view on every selection change — even
   // when the next fact is on the same page (a per-page flag wouldn't re-fire).
   useEffect(() => {
-    if (activeBox) anchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+    // inline "nearest": scroll sideways only as much as needed, and not the page
+    // around the panel.
+    if (activeBox) anchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center", inline: "nearest" });
   }, [active?.id, activeBox, anchorY]);
   const pageFacts = useMemo(() => facts.filter((f) => f.provenance.bbox?.page === page), [facts, page]);
   // One outline per connected region: the line bands (following each line's tilt)
@@ -156,7 +160,8 @@ function PageOverlay({
                   fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
                   strokeLinejoin="round"
                   vectorEffect="non-scaling-stroke"
-                  strokeWidth={isActive ? 2.5 : 1.5}
+                  // non-scaling-stroke undoes the viewBox, not the zoom's CSS transform
+                  strokeWidth={(isActive ? 2.5 : 1.5) / zoom}
                   onClick={() => onPick(f)}
                   className={cn(
                     "cursor-pointer transition-colors",
@@ -237,9 +242,9 @@ function DocumentImageView({
   );
 }
 
-/** The scan/photo pages with their fact overlays, zoomable (#164): the pages'
- * wrapper widens with the zoom, and each page's image and its overlay scale
- * together, so the boxes stay on their text. */
+/** The scan/photo pages with their fact overlays, zoomable (#164): laid out at
+ * the panel's width and drawn scaled by one transform, each page's image and its
+ * overlay together, so the boxes stay on their text. */
 function ScanPages({
   docId,
   pages,
@@ -262,18 +267,31 @@ function ScanPages({
   const panelWidth = useClientWidth(scrollRef, scroller);
   const pagesRef = useRef<HTMLDivElement>(null);
   const natural = useNaturalSize(pagesRef);
-  // Fit page: the tallest page (height over width) fits the panel's height.
+  // Fit page: the tallest page (height over width) fits the panel's height, and
+  // the page in view (at the panel's middle) lands at the top.
   const fitPage = () => {
     const el = scrollRef.current;
     const tallest = Math.max(...pages.map((p) => (p.width > 0 ? p.height / p.width : 1)));
-    if (el && panelWidth > 0) setZoom(el.clientHeight / (panelWidth * tallest));
+    if (!el || panelWidth <= 0) return;
+    const box = el.getBoundingClientRect();
+    const middle = box.top + el.clientHeight / 2;
+    const pageEls = Array.from(pagesRef.current?.children ?? []);
+    const index = Math.max(0, pageEls.findIndex((p) => p.getBoundingClientRect().bottom >= middle));
+    const fit = el.clientHeight / (panelWidth * tallest);
+    setZoom(fit, fit);
+    requestAnimationFrame(() => {
+      const target = pagesRef.current?.children[index];
+      if (target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+    });
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
       <div className="flex justify-end">
         <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} onFitPage={fitPage} />
       </div>
-      <div ref={setRef} className="min-h-0 flex-1 overflow-auto">
+      {/* A stable gutter: a scrollbar appearing as the zoom grows mustn't change the
+          width the pages are laid out at (it would toggle forever). */}
+      <div ref={setRef} className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
         <div style={{ width: panelWidth * zoom, height: natural.height * zoom }}>
           <div
             ref={pagesRef}
@@ -281,7 +299,8 @@ function ScanPages({
             style={{ width: panelWidth || "100%", transform: `scale(${zoom})`, transformOrigin: "0 0" }}
           >
             {pages.map((p) => (
-              <PageOverlay key={p.page} docId={docId} page={p.page} facts={facts} active={active} onPick={onPick} />
+              <PageOverlay key={p.page} docId={docId} page={p.page} facts={facts} active={active} onPick={onPick}
+                zoom={zoom} />
             ))}
           </div>
         </div>

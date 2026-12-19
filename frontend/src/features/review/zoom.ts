@@ -21,12 +21,14 @@ const remembered = new Map<number, number>(); // docId → zoom, for the session
 export const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, z));
 
 /** The document's zoom (1 = the content's natural width) and its setter. Mount
- * the view with `key={docId}` so a new document starts at its own zoom. */
+ * the view with `key={docId}` so a new document starts at its own zoom. A fit
+ * action passes its own level as ``floor``: a sheet three times the panel's
+ * width fits at 33%, below MIN_ZOOM. */
 export function useZoom(docId: number) {
   const [zoom, setZoomState] = useState(() => remembered.get(docId) ?? 1);
   const setZoom = useCallback(
-    (z: number) => {
-      const next = clampZoom(z);
+    (z: number, floor = MIN_ZOOM) => {
+      const next = Math.min(MAX_ZOOM, Math.max(Math.min(MIN_ZOOM, floor), z));
       remembered.set(docId, next);
       setZoomState(next);
     },
