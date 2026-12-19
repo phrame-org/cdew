@@ -344,16 +344,26 @@ symptom-chart rows on 29, and one sentence on 19.
 **1f: the last misses.**
 - **Label over its value** ("Waist" / "30 in" in a label grid). A row held the name ("Height
   Waist") but not the value, so the row won. Now, when the best row lacks the fact's value, a table
-  cell holding it wins. The cell also takes in the value's unit or flag right after it ("30 in";
-  "155 Ib", the "lb" misread). Cells are for numeric values only: a word value ("son" of a proxy's
-  alternate agent) is not looked for among prose.
+  cell holding it wins.
+  - The cell also takes in the value's unit or flag right after it ("30 in"; "155 Ib", the "lb"
+    misread).
+  - A cell's value is a number. A word value of at most 2 words ("Negative" under "HIV screen") is
+    looked for only when no row holds the name at all; next to a row with the name, it is prose
+    ("son" of a proxy's alternate agent). A word value anchors on its first word ("Not" of "Not
+    detected").
+  - A value on a different row from its name words must sit right under or over one of them, as
+    in a label grid or under a column header.
+  - When a row lacks the value, an exact quote (3+ words, on the row's or the cell's page) and a
+    quote run holding no other value still beat the cell.
 - **Value column** (`_to_value_column`). OCR missed "40%" and "38%" on the ZRT symptom chart. When a
-  kept row has no number after its name, its box runs on into the value column of the rows around
-  it (up to 2 above and below). The column's place is their median, and its height follows their
-  tilt.
-- **Leading number.** `_fact_values` used to run every digit of a value's text together: "5 ft 8
-  in" became 58, and "0 per 1,104,321 cells" became 1104321. It now takes the number the text
-  starts with.
+  kept row of a numeric fact has no number after its name (the name's own numbers don't count), its
+  box runs on into the value column of the rows around it (up to 2 above and below). Only rows that
+  start where the fact's row starts count, i.e. the same table. The column's place is their median,
+  and its height follows their tilt.
+- **The value's number.** `_fact_values` used to run every digit of a value's text together: "5 ft
+  8 in" became 58, and "0 per 1,104,321 cells" became 1104321. It now takes the number the text
+  starts with, or else the first one in it ("VAF 18%"). It skips the start of a date, ratio or
+  titer ("03/04/2019", "1:160").
 - **Scoring change.** A fact counts as a row (name and value) only when its value is a number or at
   most 3 words. A sentence-long value's words recur around the name, so the script took the next
   sentence's "I" as the value of "I do not want … mechanical ventilation". Rescored this way, the

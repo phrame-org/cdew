@@ -512,6 +512,80 @@ class BboxMappingTests(TestCase):
         rects = record_to_bbox(rec, tokens)["rects"]
         assert any(r[0] >= 0.42 - 1e-9 and r[1] < 0.232 and r[3] > 0.22 for r in rects)  # the value column, its line
 
+    def test_a_short_exact_quote_elsewhere_does_not_beat_the_cell(self):
+        """Review #165 (2): a 1–2 word quote ("155") found anywhere in the document
+        is not the fact's place; the cell stands."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        history = [dict(t, page=1) for t in self.words_line(0.20, ["155"], x0=0.6)]
+        page = [dict(t, page=2) for t in self.words_line(0.30, ["Weight", "BMI"])
+                + self.words_line(0.32, ["155"], x0=0.05)]
+        rec = SimpleNamespace(payload={"measurement_source_value": "Weight", "value_as_number": 155},
+                              provenance={"snippet": "155", "bbox": None})
+        box = record_to_bbox(rec, history + page)
+        assert box["page"] == 2
+
+    def test_a_value_on_another_row_must_line_up_with_its_label(self):
+        """Review #165 (2): "Low Cortisol" with its value unread and a "40" on the row
+        below, further right, is not a cell — the box reaches the value column."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["High", "Androgens"], step=0.08) + self.words_line(0.20, ["4%"], x0=0.42)
+                  + self.words_line(0.22, ["Low", "Cortisol"], step=0.08)
+                  + self.words_line(0.24, ["High", "Cortisol"], step=0.08) + self.words_line(0.24, ["40%"], x0=0.42))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Low Cortisol", "value_as_number": 40},
+                              provenance={"snippet": "", "bbox": None})  # no quote: the cell rule alone
+        rects = record_to_bbox(rec, tokens)["rects"]
+        assert all(r[1] < 0.232 for r in rects)  # the fact's own line, not the "40%" row below
+
+    def test_a_date_is_not_a_small_number(self):
+        from apps.documents.geometry.mapping import _leading_number
+
+        assert _leading_number("03/04/2019") is None and _leading_number("1:160") is None
+        assert _leading_number("2019-03-04") is None and _leading_number("120 H") == 120.0
+
+    def test_the_value_column_comes_from_the_same_table(self):
+        """Review #165 (4): a two-column page's right column isn't the left
+        table's value column."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["Temp"]) + self.words_line(0.20, ["Flu", "shot", "2019"], x0=0.55)
+                  + self.words_line(0.22, ["Pulse"])
+                  + self.words_line(0.24, ["BP"]) + self.words_line(0.24, ["Tdap", "booster", "2015"], x0=0.55))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Pulse", "value_as_number": 72},
+                              provenance={"snippet": "", "bbox": None})
+        assert record_to_bbox(rec, tokens)["rects"] == [tokens[4]["bbox"]]
+
+    def test_a_number_in_the_name_is_not_a_read_value(self):
+        """Review #165: "Cortisol 2" with its value unread still reaches the value
+        column — the "2" is the name's."""
+        from types import SimpleNamespace
+
+        from apps.documents.geometry.mapping import record_to_bbox
+
+        tokens = (self.words_line(0.20, ["Cortisol", "1"], step=0.08) + self.words_line(0.20, ["12.1"], x0=0.42)
+                  + self.words_line(0.22, ["Cortisol", "2"], step=0.08)
+                  + self.words_line(0.24, ["Cortisol", "3"], step=0.08) + self.words_line(0.24, ["4.0"], x0=0.42))
+        rec = SimpleNamespace(payload={"measurement_source_value": "Cortisol 2", "value_as_number": 9.9},
+                              provenance={"snippet": "", "bbox": None})
+        assert any(r[0] >= 0.42 - 1e-9 for r in record_to_bbox(rec, tokens)["rects"])
+
+    def test_a_two_word_value_cell_starts_at_its_first_word(self):
+        """Review #165: "Not detected" is anchored on "Not", never on "detected"
+        alone (which reads as the opposite)."""
+        from apps.documents.geometry.mapping import _rows, _table_cell
+
+        tokens = self.words_line(0.30, ["HIV", "screen"]) + self.words_line(0.32, ["Not", "detected"])
+        payload = {"observation_source_value": "HIV screen", "value_as_string": "Not detected"}
+        cell = _table_cell(payload, _rows(tokens), set(), {"not", "detected"}, tokens, words_too=True)
+        assert [t["text"] for t in cell[1]] == ["HIV", "screen", "Not", "detected"]
+
     def test_a_fact_without_a_value_does_not_reach_a_value_column(self):
         """Review #165: a diagnosis has no value; its box must not run on into the
         neighbours' date column."""
