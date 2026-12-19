@@ -242,6 +242,9 @@ function DocumentImageView({
   );
 }
 
+/** Fit page never zooms out further than this, whatever the panel measures. */
+const FIT_FLOOR = 0.1;
+
 /** The scan/photo pages with their fact overlays, zoomable (#164): laid out at
  * the panel's width and drawn scaled by one transform, each page's image and its
  * overlay together, so the boxes stay on their text. */
@@ -274,14 +277,28 @@ function ScanPages({
     const tallest = Math.max(...pages.map((p) => (p.width > 0 ? p.height / p.width : 1)));
     if (!el || panelWidth <= 0) return;
     const box = el.getBoundingClientRect();
-    const middle = box.top + el.clientHeight / 2;
+    // The part of the panel visible in the window. Below the lg layout the panel
+    // isn't height-bounded (its own height is the whole zoomed document's) and
+    // the window scrolls instead; with little of it on screen, fit the window.
+    const top = Math.max(0, box.top);
+    const visible = Math.min(box.bottom, window.innerHeight) - top;
+    const height = visible >= window.innerHeight / 4 ? visible : Math.min(el.clientHeight, window.innerHeight);
+    const middle = top + Math.max(0, visible) / 2;
     const pageEls = Array.from(pagesRef.current?.children ?? []);
-    const index = Math.max(0, pageEls.findIndex((p) => p.getBoundingClientRect().bottom >= middle));
-    const fit = el.clientHeight / (panelWidth * tallest);
+    const found = pageEls.findIndex((p) => p.getBoundingClientRect().bottom >= middle);
+    const index = found >= 0 ? found : pageEls.length - 1;
+    const fit = Math.max(FIT_FLOOR, height / (panelWidth * tallest));
     setZoom(fit, fit);
     requestAnimationFrame(() => {
-      const target = pagesRef.current?.children[index];
-      if (target) el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      const target = pagesRef.current?.children[Math.max(0, index)];
+      if (!target) return;
+      // The page in view to the top — of the panel, or of the window where the
+      // panel doesn't scroll itself.
+      if (el.scrollHeight > el.clientHeight + 1) {
+        el.scrollTop += target.getBoundingClientRect().top - el.getBoundingClientRect().top;
+      } else {
+        target.scrollIntoView({ block: "start" });
+      }
     });
   };
   return (
@@ -289,9 +306,12 @@ function ScanPages({
       <div className="flex justify-end">
         <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} onFitPage={fitPage} />
       </div>
-      {/* A stable gutter: a scrollbar appearing as the zoom grows mustn't change the
-          width the pages are laid out at (it would toggle forever). */}
-      <div ref={setRef} className="min-h-0 flex-1 overflow-auto [scrollbar-gutter:stable]">
+      {/* Its width never depends on what's inside (contain: inline-size), so the
+          zoomed pages — wider than the panel — can't widen it, nor the layout
+          around it: that fed back into the width they're laid out at and grew
+          without end. And a stable gutter: a scrollbar appearing as the zoom grows
+          mustn't change that width either. */}
+      <div ref={setRef} className="min-h-0 min-w-0 flex-1 overflow-auto [contain:inline-size] [scrollbar-gutter:stable]">
         <div style={{ width: panelWidth * zoom, height: natural.height * zoom }}>
           <div
             ref={pagesRef}
@@ -629,7 +649,12 @@ export function ReviewPanel({ docId }: { docId: number }) {
             {verified ? "Verified" : "Verify"}
           </Button>
         </div>
-        <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[360px_1fr]">
+        {/* lg: minmax(0, 1fr), not 1fr — the document column must not grow to fit
+            its content: the zoomed document is wider than the panel by design, and
+            a growing column fed back into the width it is laid out at (#164). The
+            zoom scrollers' contain: inline-size stops that loop on its own too,
+            which covers the single-column layout below lg. */}
+        <div className="grid grid-cols-1 gap-4 lg:min-h-0 lg:flex-1 lg:grid-cols-[360px_minmax(0,1fr)]">
           {/* left: facts as editable form cards + verify */}
           <div className="flex min-h-0 flex-col gap-3">
             <div className="flex shrink-0 items-center justify-between">
@@ -710,7 +735,7 @@ export function ReviewPanel({ docId }: { docId: number }) {
           </div>
 
           {/* right: document — image with bbox overlays (default) or parsed text */}
-          <div className="flex min-h-0 flex-col gap-2">
+          <div className="flex min-h-0 min-w-0 flex-col gap-2">
             <div className="flex shrink-0 items-center gap-1">
               <Button
                 variant={docView === "image" ? "secondary" : "ghost"}
