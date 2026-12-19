@@ -38,7 +38,7 @@ import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
 import { outlinePath } from "./bands";
 import { type Located, PreviewOverlay } from "./PreviewOverlay";
-import { useWheelZoom, useZoom } from "./zoom";
+import { useClientWidth, useNaturalSize, useScroller, useWheelZoom, useZoom } from "./zoom";
 import { ZoomControls } from "./ZoomControls";
 
 const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
@@ -67,18 +67,19 @@ function usePageImageUrl(docId: number, page: number): string | null {
   return url;
 }
 
-/** Vertical center (0..1) of a fact's dominant bbox cluster on a page. A fact's
+/** Centre [x, y] (0..1) of a fact's dominant bbox cluster on a page. A fact's
  * boxes usually share one row; if a stray box lands elsewhere, cluster by y and
  * take the largest group so we scroll to where the boxes actually cluster. */
-function clusterCenterY(rects: number[][]): number {
-  const ys = rects.map((r) => (r[1] + r[3]) / 2).sort((a, b) => a - b);
-  if (ys.length === 0) return 0;
+function clusterCenter(rects: number[][]): [number, number] {
+  const sorted = [...rects].sort((a, b) => a[1] + a[3] - (b[1] + b[3]));
+  if (sorted.length === 0) return [0, 0];
+  const yc = (r: number[]) => (r[1] + r[3]) / 2;
   const GAP = 0.05; // > one row-height apart → a separate cluster
   let bestStart = 0;
   let bestLen = 1;
   let curStart = 0;
-  for (let i = 1; i <= ys.length; i++) {
-    if (i === ys.length || ys[i] - ys[i - 1] > GAP) {
+  for (let i = 1; i <= sorted.length; i++) {
+    if (i === sorted.length || yc(sorted[i]) - yc(sorted[i - 1]) > GAP) {
       if (i - curStart > bestLen) {
         bestLen = i - curStart;
         bestStart = curStart;
@@ -86,8 +87,11 @@ function clusterCenterY(rects: number[][]): number {
       curStart = i;
     }
   }
-  const cluster = ys.slice(bestStart, bestStart + bestLen);
-  return cluster.reduce((a, b) => a + b, 0) / cluster.length;
+  // The centre of that cluster, across as well as down (zoomed in, the page is
+  // wider than the panel) — a stray box elsewhere pulls neither.
+  const cluster = sorted.slice(bestStart, bestStart + bestLen);
+  const x = (Math.min(...cluster.map((r) => r[0])) + Math.max(...cluster.map((r) => r[2]))) / 2;
+  return [x, cluster.reduce((a, r) => a + yc(r), 0) / cluster.length];
 }
 
 /** One page image with SVG bbox overlays. Normalized boxes (0..1) map to the
@@ -108,11 +112,7 @@ function PageOverlay({
   const url = usePageImageUrl(docId, page);
   const anchorRef = useRef<HTMLDivElement>(null);
   const activeBox = active?.provenance.bbox?.page === page ? active?.provenance.bbox : null;
-  const anchorY = activeBox ? clusterCenterY(activeBox.rects) : 0;
-  // Its horizontal centre too: zoomed in, the page is wider than the panel.
-  const anchorX = activeBox?.rects.length
-    ? (Math.min(...activeBox.rects.map((r) => r[0])) + Math.max(...activeBox.rects.map((r) => r[2]))) / 2
-    : 0;
+  const [anchorX, anchorY] = activeBox ? clusterCenter(activeBox.rects) : [0, 0];
   // Scroll the active fact's cluster into view on every selection change — even
   // when the next fact is on the same page (a per-page flag wouldn't re-fire).
   useEffect(() => {
@@ -232,7 +232,9 @@ function DocumentImageView({
       </div>
     );
   }
-  return <ScanPages docId={docId} pages={geometry.pages} facts={facts} active={active} onPick={onPick} />;
+  return (
+    <ScanPages key={docId} docId={docId} pages={geometry.pages} facts={facts} active={active} onPick={onPick} />
+  );
 }
 
 /** The scan/photo pages with their fact overlays, zoomable (#164): the pages'
@@ -251,32 +253,37 @@ function ScanPages({
   active: ExtractionRecord | null;
   onPick: (f: ExtractionRecord) => void;
 }) {
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const { ref: scrollRef, el: scroller, setRef } = useScroller();
   const { zoom, setZoom } = useZoom(docId);
   useWheelZoom(scroller, scrollRef, zoom, setZoom);
+  // The pages are laid out at the panel's width and drawn at `zoom` with one
+  // transform, inside a sizer of the zoomed size — gaps and borders scale too,
+  // so zooming around a point is exact (zoom.ts).
+  const panelWidth = useClientWidth(scrollRef, scroller);
+  const pagesRef = useRef<HTMLDivElement>(null);
+  const natural = useNaturalSize(pagesRef);
   // Fit page: the tallest page (height over width) fits the panel's height.
   const fitPage = () => {
     const el = scrollRef.current;
     const tallest = Math.max(...pages.map((p) => (p.width > 0 ? p.height / p.width : 1)));
-    if (el && el.clientWidth > 0) setZoom(el.clientHeight / (el.clientWidth * tallest));
+    if (el && panelWidth > 0) setZoom(el.clientHeight / (panelWidth * tallest));
   };
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-1">
       <div className="flex justify-end">
         <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} onFitPage={fitPage} />
       </div>
-      <div
-        ref={(el) => {
-          scrollRef.current = el;
-          setScroller(el);
-        }}
-        className="min-h-0 flex-1 overflow-auto"
-      >
-        <div className="mx-auto space-y-3" style={{ width: `${zoom * 100}%` }}>
-          {pages.map((p) => (
-            <PageOverlay key={p.page} docId={docId} page={p.page} facts={facts} active={active} onPick={onPick} />
-          ))}
+      <div ref={setRef} className="min-h-0 flex-1 overflow-auto">
+        <div style={{ width: panelWidth * zoom, height: natural.height * zoom }}>
+          <div
+            ref={pagesRef}
+            className="space-y-3"
+            style={{ width: panelWidth || "100%", transform: `scale(${zoom})`, transformOrigin: "0 0" }}
+          >
+            {pages.map((p) => (
+              <PageOverlay key={p.page} docId={docId} page={p.page} facts={facts} active={active} onPick={onPick} />
+            ))}
+          </div>
         </div>
       </div>
     </div>

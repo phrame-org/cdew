@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
 
 import { outlinePath } from "./bands";
 import { type Box, boxesFor, findFact, type Hit, indexPage, type PageIndex, textPrefix } from "./locate";
-import { useWheelZoom, useZoom } from "./zoom";
+import { useScroller, useWheelZoom, useZoom } from "./zoom";
 import { ZoomControls } from "./ZoomControls";
 
 /** Which facts the overlay looked for, and which it found on the page. */
@@ -48,8 +48,7 @@ export function PreviewOverlay({
 }) {
   const preview = useDocumentPreview(docId);
   const { resolvedTheme } = useTheme();
-  const scrollRef = useRef<HTMLDivElement | null>(null);
-  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const { ref: scrollRef, el: scroller, setRef: setScrollRef } = useScroller();
   const frameRef = useRef<HTMLIFrameElement>(null);
   // Zoom (#164): the frame and its boxes are scaled together; the page keeps the
   // layout it has at the panel's width, so zooming doesn't reflow it.
@@ -107,7 +106,7 @@ export function PreviewOverlay({
     const boxes = new Map<number, Box[]>();
     if (loaded.index) for (const [id, hit] of hits) boxes.set(id, boxesFor(loaded.doc, loaded.index, hit));
     setLayout({ width, height, boxes });
-  }, [loaded, hits]);
+  }, [loaded, hits, scrollRef]);
 
   useEffect(() => measure(), [measure]);
 
@@ -131,17 +130,17 @@ export function PreviewOverlay({
       clearTimeout(timer);
       ro.disconnect();
     };
-  }, [loaded]);
+  }, [loaded, scrollRef]);
 
   // Scroll to a fact when it's selected (or once its boxes first appear) — not
   // on every re-measure, so a resize or a refetch never pulls the panel back.
   // Ctrl/⌘ + wheel zooms over the panel and over the page itself — a wheel over the
   // frame reaches the frame's own document (same-origin), in page pixels.
   useWheelZoom(scroller, scrollRef, zoom, setZoom);
-  useWheelZoom(loaded?.doc, scrollRef, zoom, setZoom, (e) => {
+  useWheelZoom(loaded?.doc, scrollRef, zoom, setZoom, (x, y) => {
     const frame = frameRef.current!.getBoundingClientRect();
     const panel = scrollRef.current!.getBoundingClientRect();
-    return [frame.left + e.clientX * zoom - panel.left, frame.top + e.clientY * zoom - panel.top];
+    return [frame.left + x * zoom - panel.left, frame.top + y * zoom - panel.top];
   });
 
   const scrolledFor = useRef<number | null>(null);
@@ -154,7 +153,11 @@ export function PreviewOverlay({
     () => new Map([...(layout?.boxes ?? new Map<number, Box[]>())].map(([id, b]) => [id, outlinePath(toRects(b), 1, false)])),
     [layout],
   );
-  const activeOutline = useMemo(() => (activeBoxes ? outlinePath(toRects(activeBoxes), 3, false) : ""), [activeBoxes]);
+  // The page is drawn at `zoom`, so the selected outline's 3px pad is 3 / zoom here.
+  const activeOutline = useMemo(
+    () => (activeBoxes ? outlinePath(toRects(activeBoxes), 3 / zoom, false) : ""),
+    [activeBoxes, zoom],
+  );
   useEffect(() => {
     const panel = scrollRef.current;
     if (!active || !panel || !activeBoxes?.length || scrolledFor.current === active.id) return;
@@ -170,7 +173,7 @@ export function PreviewOverlay({
       left: inViewX ? panel.scrollLeft : left - 24,
       behavior: "smooth",
     });
-  }, [active, activeBoxes, zoom]);
+  }, [active, activeBoxes, zoom, scrollRef]);
   useEffect(() => {
     if (active?.id !== scrolledFor.current) scrolledFor.current = null;
   }, [active?.id]);
@@ -185,13 +188,16 @@ export function PreviewOverlay({
         </p>
       )}
       <div className="flex justify-end">
-        <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} />
+        <ZoomControls
+          zoom={zoom}
+          setZoom={setZoom}
+          scroller={scrollRef}
+          // A sheet wider than the panel fits at less than 100%.
+          fitWidth={layout && scroller ? Math.min(1, scroller.clientWidth / layout.width) : 1}
+        />
       </div>
       <div
-        ref={(el) => {
-          scrollRef.current = el;
-          setScroller(el);
-        }}
+        ref={setScrollRef}
         className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background"
       >
         {/* The page's zoomed size, for the panel to scroll over… */}
@@ -238,6 +244,7 @@ export function PreviewOverlay({
                     d={d}
                     fillRule="nonzero" // overlapping fallback shapes stay filled; union holes wind the other way
                     strokeLinejoin="round"
+                    vectorEffect="non-scaling-stroke" // the same width at any zoom
                     strokeWidth={isActive ? 2 : 1}
                     onClick={() => onPick(f)}
                     className={cn(

@@ -7,16 +7,20 @@ import { clampZoom, keepPoint, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "./zoom";
 
 /** The Document view's zoom buttons (#164): out, the level, in, fit width, and fit
  * page where a page has a height to fit (scan/photo pages). The − / + buttons
- * zoom around the viewport's centre. */
+ * zoom around the viewport's centre. ``fitWidth`` is the zoom at which the
+ * content is as wide as the panel — 1 for pages laid out at its width, less for
+ * a sheet wider than the panel. */
 export function ZoomControls({
   zoom,
   setZoom,
   scroller,
+  fitWidth = 1,
   onFitPage,
 }: {
   zoom: number;
   setZoom: (z: number) => void;
   scroller: RefObject<HTMLElement | null>;
+  fitWidth?: number;
   onFitPage?: () => void;
 }) {
   const centred = (to: number) => {
@@ -41,7 +45,7 @@ export function ZoomControls({
         <ZoomIn className="size-4" />
       </Button>
       <Button variant="ghost" size="icon" className="size-7" aria-label="Fit width" title="Fit width"
-        onClick={() => setZoom(1)}>
+        onClick={() => setZoom(fitWidth)}>
         <MoveHorizontal className="size-4" />
       </Button>
       {onFitPage && (
