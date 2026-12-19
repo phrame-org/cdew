@@ -198,12 +198,15 @@ export function PreviewOverlay({
           fitWidth={layout && scroller ? Math.min(1, scroller.clientWidth / layout.width) : 1}
         />
       </div>
-      {/* A stable gutter: a scrollbar appearing as the zoom grows mustn't change the
-          width the page is laid out at (it would re-flow, and could toggle forever). */}
+      {/* The panel's width never depends on what's inside, which the page's layout
+          width is measured from:
+          - contain: inline-size — the zoomed page is wider than the panel and must
+            not widen it (or the layout around it): that fed back into the page's
+            width and grew without end (#168);
+          - a stable gutter — a scrollbar appearing as the zoom grows mustn't change
+            it either (it would re-flow the page, and could toggle forever). */}
       <div
         ref={setScrollRef}
-        // contain: inline-size — the zoomed page is wider than the panel and must not
-        // widen it (or the layout around it), which fed back into the page's width.
         className="min-h-[60vh] min-w-0 flex-1 overflow-auto rounded-md border bg-background [contain:inline-size] [scrollbar-gutter:stable]"
       >
         {/* The page's zoomed size, for the panel to scroll over… */}
