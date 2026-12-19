@@ -1,0 +1,55 @@
+import { Maximize2, MoveHorizontal, ZoomIn, ZoomOut } from "lucide-react";
+import type { RefObject } from "react";
+
+import { Button } from "@/components/ui/button";
+
+import { clampZoom, keepPoint, MAX_ZOOM, MIN_ZOOM, ZOOM_STEP } from "./zoom";
+
+/** The Document view's zoom buttons (#164): out, the level, in, fit width, and fit
+ * page where a page has a height to fit (scan/photo pages). The − / + buttons
+ * zoom around the viewport's centre. */
+export function ZoomControls({
+  zoom,
+  setZoom,
+  scroller,
+  onFitPage,
+}: {
+  zoom: number;
+  setZoom: (z: number) => void;
+  scroller: RefObject<HTMLElement | null>;
+  onFitPage?: () => void;
+}) {
+  const centred = (to: number) => {
+    const el = scroller.current;
+    const from = zoom;
+    const next = clampZoom(to);
+    setZoom(next);
+    // Once React has laid out the new size, keep the centre where it was.
+    if (el) requestAnimationFrame(() => keepPoint(el, from, next, el.clientWidth / 2, el.clientHeight / 2));
+  };
+  return (
+    <div className="flex items-center gap-0.5" role="group" aria-label="Zoom">
+      <Button variant="ghost" size="icon" className="size-7" aria-label="Zoom out" title="Zoom out (Ctrl/⌘ + scroll)"
+        disabled={zoom <= MIN_ZOOM} onClick={() => centred(zoom / ZOOM_STEP)}>
+        <ZoomOut className="size-4" />
+      </Button>
+      <span className="w-11 text-center text-xs tabular-nums text-muted-foreground" aria-live="polite">
+        {Math.round(zoom * 100)}%
+      </span>
+      <Button variant="ghost" size="icon" className="size-7" aria-label="Zoom in" title="Zoom in (Ctrl/⌘ + scroll)"
+        disabled={zoom >= MAX_ZOOM} onClick={() => centred(zoom * ZOOM_STEP)}>
+        <ZoomIn className="size-4" />
+      </Button>
+      <Button variant="ghost" size="icon" className="size-7" aria-label="Fit width" title="Fit width"
+        onClick={() => setZoom(1)}>
+        <MoveHorizontal className="size-4" />
+      </Button>
+      {onFitPage && (
+        <Button variant="ghost" size="icon" className="size-7" aria-label="Fit page" title="Fit page"
+          onClick={onFitPage}>
+          <Maximize2 className="size-4" />
+        </Button>
+      )}
+    </div>
+  );
+}

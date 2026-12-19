@@ -38,6 +38,8 @@ import { AdHocExtractDialog } from "./AdHocExtractDialog";
 import { useReviewActions } from "./api";
 import { outlinePath } from "./bands";
 import { type Located, PreviewOverlay } from "./PreviewOverlay";
+import { useWheelZoom, useZoom } from "./zoom";
+import { ZoomControls } from "./ZoomControls";
 
 const NO_FACTS: ExtractionRecord[] = []; // stable, so the preview overlay doesn't re-measure each render
 
@@ -107,10 +109,14 @@ function PageOverlay({
   const anchorRef = useRef<HTMLDivElement>(null);
   const activeBox = active?.provenance.bbox?.page === page ? active?.provenance.bbox : null;
   const anchorY = activeBox ? clusterCenterY(activeBox.rects) : 0;
+  // Its horizontal centre too: zoomed in, the page is wider than the panel.
+  const anchorX = activeBox?.rects.length
+    ? (Math.min(...activeBox.rects.map((r) => r[0])) + Math.max(...activeBox.rects.map((r) => r[2]))) / 2
+    : 0;
   // Scroll the active fact's cluster into view on every selection change — even
   // when the next fact is on the same page (a per-page flag wouldn't re-fire).
   useEffect(() => {
-    if (activeBox) anchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (activeBox) anchorRef.current?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
   }, [active?.id, activeBox, anchorY]);
   const pageFacts = useMemo(() => facts.filter((f) => f.provenance.bbox?.page === page), [facts, page]);
   // One outline per connected region: the line bands (following each line's tilt)
@@ -127,7 +133,11 @@ function PageOverlay({
   return (
     <div className="relative overflow-hidden rounded border bg-white">
       {activeBox && (
-        <div ref={anchorRef} className="pointer-events-none absolute" style={{ top: `${anchorY * 100}%` }} />
+        <div
+          ref={anchorRef}
+          className="pointer-events-none absolute"
+          style={{ top: `${anchorY * 100}%`, left: `${anchorX * 100}%` }}
+        />
       )}
       {url ? (
         <img src={url} alt={`page ${page}`} className="block w-full" />
@@ -222,11 +232,53 @@ function DocumentImageView({
       </div>
     );
   }
+  return <ScanPages docId={docId} pages={geometry.pages} facts={facts} active={active} onPick={onPick} />;
+}
+
+/** The scan/photo pages with their fact overlays, zoomable (#164): the pages'
+ * wrapper widens with the zoom, and each page's image and its overlay scale
+ * together, so the boxes stay on their text. */
+function ScanPages({
+  docId,
+  pages,
+  facts,
+  active,
+  onPick,
+}: {
+  docId: number;
+  pages: Geometry["pages"];
+  facts: ExtractionRecord[];
+  active: ExtractionRecord | null;
+  onPick: (f: ExtractionRecord) => void;
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
+  const { zoom, setZoom } = useZoom(docId);
+  useWheelZoom(scroller, scrollRef, zoom, setZoom);
+  // Fit page: the tallest page (height over width) fits the panel's height.
+  const fitPage = () => {
+    const el = scrollRef.current;
+    const tallest = Math.max(...pages.map((p) => (p.width > 0 ? p.height / p.width : 1)));
+    if (el && el.clientWidth > 0) setZoom(el.clientHeight / (el.clientWidth * tallest));
+  };
   return (
-    <div className="min-h-0 flex-1 space-y-3 overflow-auto">
-      {geometry.pages.map((p) => (
-        <PageOverlay key={p.page} docId={docId} page={p.page} facts={facts} active={active} onPick={onPick} />
-      ))}
+    <div className="flex min-h-0 flex-1 flex-col gap-1">
+      <div className="flex justify-end">
+        <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} onFitPage={fitPage} />
+      </div>
+      <div
+        ref={(el) => {
+          scrollRef.current = el;
+          setScroller(el);
+        }}
+        className="min-h-0 flex-1 overflow-auto"
+      >
+        <div className="mx-auto space-y-3" style={{ width: `${zoom * 100}%` }}>
+          {pages.map((p) => (
+            <PageOverlay key={p.page} docId={docId} page={p.page} facts={facts} active={active} onPick={onPick} />
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

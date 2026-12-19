@@ -8,6 +8,8 @@ import { cn } from "@/lib/utils";
 
 import { outlinePath } from "./bands";
 import { type Box, boxesFor, findFact, type Hit, indexPage, type PageIndex, textPrefix } from "./locate";
+import { useWheelZoom, useZoom } from "./zoom";
+import { ZoomControls } from "./ZoomControls";
 
 /** Which facts the overlay looked for, and which it found on the page. */
 export type Located = { tried: Set<number>; found: Set<number> };
@@ -46,8 +48,12 @@ export function PreviewOverlay({
 }) {
   const preview = useDocumentPreview(docId);
   const { resolvedTheme } = useTheme();
-  const scrollRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
+  // Zoom (#164): the frame and its boxes are scaled together; the page keeps the
+  // layout it has at the panel's width, so zooming doesn't reflow it.
+  const { zoom, setZoom } = useZoom(docId);
   // Set on every frame load (a new object each time), so a reloaded or remounted
   // frame is re-indexed and re-measured.
   const [loaded, setLoaded] = useState<Loaded | null>(null);
@@ -129,6 +135,15 @@ export function PreviewOverlay({
 
   // Scroll to a fact when it's selected (or once its boxes first appear) — not
   // on every re-measure, so a resize or a refetch never pulls the panel back.
+  // Ctrl/⌘ + wheel zooms over the panel and over the page itself — a wheel over the
+  // frame reaches the frame's own document (same-origin), in page pixels.
+  useWheelZoom(scroller, scrollRef, zoom, setZoom);
+  useWheelZoom(loaded?.doc, scrollRef, zoom, setZoom, (e) => {
+    const frame = frameRef.current!.getBoundingClientRect();
+    const panel = scrollRef.current!.getBoundingClientRect();
+    return [frame.left + e.clientX * zoom - panel.left, frame.top + e.clientY * zoom - panel.top];
+  });
+
   const scrolledFor = useRef<number | null>(null);
   const activeBoxes = active ? layout?.boxes.get(active.id) : undefined;
 
@@ -144,17 +159,18 @@ export function PreviewOverlay({
     const panel = scrollRef.current;
     if (!active || !panel || !activeBoxes?.length || scrolledFor.current === active.id) return;
     scrolledFor.current = active.id;
-    const top = Math.min(...activeBoxes.map((b) => b[1]));
-    const bottom = Math.max(...activeBoxes.map((b) => b[1] + b[3]));
-    const left = Math.min(...activeBoxes.map((b) => b[0]));
-    const right = Math.max(...activeBoxes.map((b) => b[0] + b[2]));
+    // Boxes are in page pixels; the page is drawn at `zoom`.
+    const top = Math.min(...activeBoxes.map((b) => b[1])) * zoom;
+    const bottom = Math.max(...activeBoxes.map((b) => b[1] + b[3])) * zoom;
+    const left = Math.min(...activeBoxes.map((b) => b[0])) * zoom;
+    const right = Math.max(...activeBoxes.map((b) => b[0] + b[2])) * zoom;
     const inViewX = left >= panel.scrollLeft && right <= panel.scrollLeft + panel.clientWidth;
     panel.scrollTo({
       top: bottom - top > panel.clientHeight ? top - 24 : (top + bottom) / 2 - panel.clientHeight / 2,
       left: inViewX ? panel.scrollLeft : left - 24,
       behavior: "smooth",
     });
-  }, [active, activeBoxes]);
+  }, [active, activeBoxes, zoom]);
   useEffect(() => {
     if (active?.id !== scrolledFor.current) scrolledFor.current = null;
   }, [active?.id]);
@@ -168,8 +184,27 @@ export function PreviewOverlay({
           This document is too large to box facts on — use the Text view to see where a fact came from.
         </p>
       )}
-      <div ref={scrollRef} className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background">
-        <div className="relative" style={layout ? { width: layout.width, height: layout.height } : undefined}>
+      <div className="flex justify-end">
+        <ZoomControls zoom={zoom} setZoom={setZoom} scroller={scrollRef} />
+      </div>
+      <div
+        ref={(el) => {
+          scrollRef.current = el;
+          setScroller(el);
+        }}
+        className="min-h-[60vh] flex-1 overflow-auto rounded-md border bg-background"
+      >
+        {/* The page's zoomed size, for the panel to scroll over… */}
+        <div style={layout ? { width: layout.width * zoom, height: layout.height * zoom } : undefined}>
+        {/* …and the page itself, drawn at `zoom`: the frame and its boxes together. */}
+        <div
+          className="relative"
+          style={
+            layout
+              ? { width: layout.width, height: layout.height, transform: `scale(${zoom})`, transformOrigin: "0 0" }
+              : undefined
+          }
+        >
           <iframe
             ref={frameRef}
             sandbox="allow-same-origin" // never with allow-scripts — see above
@@ -216,6 +251,7 @@ export function PreviewOverlay({
               })}
             </svg>
           )}
+        </div>
         </div>
       </div>
     </div>
