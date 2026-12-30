@@ -60,6 +60,31 @@ Secret Manager and Workload Identity Federation. See `docs/issues.md` Epic 1 (#4
 
 ### For Scanned PDFs (Images)
 
+#### Try other geometry OCR engines — docTR first, then Google Document AI, then PaddleOCR
+
+**Status:** to try · **Trigger:** real scans or photos that Tesseract boxes badly. Tesseract scores
+245 of 245 on the test corpus (`docs/scan-boxes-plan.md`), so the corpus can't tell engines apart.
+
+**First:** a harder test set. Synthetic documents that each have a clean PDF (the scoring script,
+`test-corpus/geometry_eval.py`, registers each scan to its clean PDF), printed and then photographed
+at an angle or in poor light, faxed, or scanned at low resolution. Score every engine on the same set.
+
+Each engine must return **word-level boxes** in the shape `geometry/docai.py` defines, and documents
+carry PHI, so it runs in our container or with a provider under a BAA.
+
+1. **docTR** (Mindee, Apache 2.0) — **try first.** Runs locally, so no PHI leaves the container. It
+   returns word boxes natively, so the adapter in `geometry/engines.py` is small. Stronger than
+   Tesseract on photos and skewed pages. The cost is PyTorch: a much bigger image, and seconds per
+   page on Render's CPUs (fine for a background step).
+2. **Google Document AI.** Already wired in (`geometry/docai.py`): set `DOCAI_ENABLED` and a
+   processor id, and put `docai` before `tesseract` in `GEOMETRY_ENGINES`. Much stronger on phone
+   photos, dense tables and white-on-dark text; about $1.50 per 1,000 pages. It sends scans to Google,
+   so first decide whether staging may use the `ht-phr` processor covered by the BAA (synthetic test
+   documents are safe to send).
+3. **PaddleOCR** (PP-OCR). Local; very strong on tables, rotated text and photos. It returns line
+   boxes, not word boxes, so lines need splitting into words, and the Paddle framework is a heavy
+   dependency. Try it if docTR falls short.
+
 #### Try Claude Fable 5 for Geometry OCR — *if Tesseract's accuracy on real scans (faxes, handwriting) isn't enough*
 
 #### Use Chandra / DeepSeek-OCR as Geometry OCR engine
